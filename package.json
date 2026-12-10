@@ -29,15 +29,15 @@
     "doctor": "npm run doctor -w @originlm/demo"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
-    "@playwright/test": "1.65.0",
-    "@types/node": "26.6.6",
-    "@types/react": "19.3.0",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
-    "jsdom": "31.0.0",
+    "jsdom": "31.0.1",
     "react": "19.3.1",
-    "react-doctor": "0.9.22",
+    "react-doctor": "0.9.23",
     "react-dom": "19.3.1",
     "typescript": "7.0.2"
   },
