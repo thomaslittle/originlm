@@ -8,12 +8,22 @@ use serde_json::{Value, json};
 #[derive(Clone)]
 struct Fixture {
     connections: Vec<Value>,
+    go_connections: Vec<Value>,
     limits: Value,
 }
 
 async fn server(connections: Vec<Value>, limits: Value) -> (String, tokio::task::JoinHandle<()>) {
+    server_with_go(connections, Vec::new(), limits).await
+}
+
+async fn server_with_go(
+    connections: Vec<Value>,
+    go_connections: Vec<Value>,
+    limits: Value,
+) -> (String, tokio::task::JoinHandle<()>) {
     let state = Fixture {
         connections,
+        go_connections,
         limits,
     };
     let app = Router::new()
@@ -38,6 +48,12 @@ async fn server(connections: Vec<Value>, limits: Value) -> (String, tokio::task:
             "/api/integration/opencode",
             get(|State(s): State<Fixture>| async move {
                 Json(json!({"data":{"id":"opencode","name":"OpenCode Console","connections":s.connections}}))
+            }),
+        )
+        .route(
+            "/api/integration/opencode-go",
+            get(|State(s): State<Fixture>| async move {
+                Json(json!({"data":{"id":"opencode-go","name":"OpenCode Go","connections":s.go_connections}}))
             }),
         )
         .route(
@@ -152,6 +168,32 @@ async fn workspace_limits_remain_stronger_authentication_evidence() {
             .diagnostics
             .iter()
             .any(|code| code == "OPENCODE_2_CONNECTION_REPORTED_NOT_UPSTREAM_VERIFIED")
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn go_key_connection_is_authenticated_without_console_account() {
+    let (url, server) = server_with_go(
+        Vec::new(),
+        vec![json!({"type":"credential","id":"cred","label":"OpenCode Go","method":"key"})],
+        json!(null),
+    )
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    write_descriptor(root.path(), &url);
+    let metadata = v2_service::probe_scoped(
+        Some(&scope(root.path())),
+        "connection",
+        "route",
+        "opencode v2.5.1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        metadata.auth.value(),
+        Some(&AuthState::Authenticated),
+        "an OpenCode Go key must not be reported as needing sign-in"
     );
     server.abort();
 }
