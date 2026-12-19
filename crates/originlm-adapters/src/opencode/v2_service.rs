@@ -508,10 +508,18 @@ async fn probe_endpoint(
         .json_query_limited("api/provider", &[], None, 4 * 1024 * 1024)
         .await
         .map_err(|_| unavailable("OpenCode 2 provider inventory is unavailable"))?;
-    let integration = endpoint
-        .json_query_limited("api/integration/opencode", &[], None, 1024 * 1024)
-        .await
-        .ok();
+    // The Console account (`opencode`) and an OpenCode Go key
+    // (`opencode-go`) are separate integrations; either one is a saved
+    // OpenCode sign-in.
+    let mut integrations = Vec::new();
+    for path in ["api/integration/opencode", "api/integration/opencode-go"] {
+        if let Ok(value) = endpoint
+            .json_query_limited(path, &[], None, 1024 * 1024)
+            .await
+        {
+            integrations.push(value);
+        }
+    }
     let limits = endpoint
         .json_query_limited("api/experimental/usage/limits", &[], None, 1024 * 1024)
         .await
@@ -532,12 +540,12 @@ async fn probe_endpoint(
             AuthState::Authenticated,
             service_evidence("Authenticated workspace limits returned by the local service"),
         ),
-        _ => match integration
-            .as_ref()
-            .and_then(|value| value["data"]["connections"].as_array())
-            .filter(|connections| !connections.is_empty())
+        _ => match integrations
+            .iter()
+            .filter_map(|value| value["data"]["connections"].as_array())
+            .find(|connections| !connections.is_empty())
         {
-            // OpenCode's own integration endpoint lists the saved account.
+            // OpenCode's own integration endpoints list the saved account.
             // Console OAuth accounts often expose no workspace limits, but the
             // native client still reports the connection; treating that as
             // unconfigured hid a working console login. This is native-reported
