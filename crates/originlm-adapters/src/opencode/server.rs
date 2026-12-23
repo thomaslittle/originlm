@@ -262,6 +262,12 @@ impl ManagedServer {
     pub(super) fn exited(&mut self) -> bool {
         self.child.exited()
     }
+    /// Waits until the server has ended by itself.
+    pub(super) async fn end(&mut self) {
+        while !self.child.exited() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     pub(super) async fn shutdown(&mut self) {
         self.child.shutdown().await;
     }
