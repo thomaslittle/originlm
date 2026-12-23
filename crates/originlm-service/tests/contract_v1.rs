@@ -7,8 +7,8 @@
 mod common;
 use originlm_contracts::*;
 use originlm_core::ClientPolicy;
-use originlm_discovery::{LocatedClient, ScanResult, Scanner};
-use originlm_platform::{HostPlatform, NativeFilesystem, ScanEnvironment};
+use originlm_discovery::{HostPlatform, LocatedClient, ScanEnvironment, ScanResult, Scanner};
+use originlm_platform::NativeFilesystem;
 use originlm_runtime::{Agent, BoxFuture, TurnContext, prelude_agent};
 use originlm_service::*;
 use serde_json::{Value, json};
