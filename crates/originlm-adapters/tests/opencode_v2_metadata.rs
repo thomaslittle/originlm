@@ -1,15 +1,21 @@
 //! OpenCode 2 metadata fixtures; no installed client or credential is used.
 use axum::{Json, Router, extract::State, routing::get};
 use originlm_adapters::opencode::v2_service;
-use originlm_contracts::AuthState;
+use originlm_contracts::{AuthState, ConnectionMetadata};
 use originlm_discovery::ProfileScope;
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 #[derive(Clone)]
 struct Fixture {
     connections: Vec<Value>,
     go_connections: Vec<Value>,
     limits: Value,
+    /// How many reads of the model list answer empty before it is loaded.
+    cold_reads: Arc<AtomicUsize>,
 }
 
 async fn server(connections: Vec<Value>, limits: Value) -> (String, tokio::task::JoinHandle<()>) {
@@ -21,10 +27,20 @@ async fn server_with_go(
     go_connections: Vec<Value>,
     limits: Value,
 ) -> (String, tokio::task::JoinHandle<()>) {
+    cold_server(connections, go_connections, limits, 0).await
+}
+
+async fn cold_server(
+    connections: Vec<Value>,
+    go_connections: Vec<Value>,
+    limits: Value,
+    cold_reads: usize,
+) -> (String, tokio::task::JoinHandle<()>) {
     let state = Fixture {
         connections,
         go_connections,
         limits,
+        cold_reads: Arc::new(AtomicUsize::new(cold_reads)),
     };
     let app = Router::new()
         .route(
@@ -38,7 +54,14 @@ async fn server_with_go(
         )
         .route(
             "/api/model",
-            get(|State(_): State<Fixture>| async {
+            get(|State(s): State<Fixture>| async move {
+                if s
+                    .cold_reads
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    return Json(json!({"data":[]}));
+                }
                 Json(json!({"data":[
                     {"id":"console-model","providerID":"opencode","name":"Console model","enabled":true,"capabilities":{"input":["text"],"output":["text"],"tools":false},"variants":[],"limit":{}}
                 ]}))
@@ -213,4 +236,36 @@ async fn no_connection_remains_unknown() {
     .unwrap();
     assert!(metadata.auth.value().is_none());
     server.abort();
+}
+
+async fn probe_cold(cold_reads: usize) -> originlm_contracts::Result<ConnectionMetadata> {
+    let (url, server) = cold_server(
+        vec![],
+        vec![json!({"type":"credential","id":"go","label":"Go","method":"key"})],
+        json!({}),
+        cold_reads,
+    )
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    write_descriptor(root.path(), &url);
+    let outcome = v2_service::probe_scoped(
+        Some(&scope(root.path())),
+        "connection",
+        "route",
+        "opencode v2.6.4",
+    )
+    .await;
+    server.abort();
+    outcome
+}
+
+#[tokio::test]
+async fn a_cold_service_is_asked_again_until_its_models_are_loaded() {
+    assert!(!probe_cold(2).await.unwrap().models.is_empty());
+}
+
+#[tokio::test]
+async fn a_signed_in_service_without_models_is_a_failed_look_not_an_empty_list() {
+    let error = probe_cold(usize::MAX).await.unwrap_err();
+    assert!(error.message.contains("has not loaded its models yet"));
 }

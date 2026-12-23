@@ -488,6 +488,16 @@ pub async fn probe_with_install(
     }
 }
 
+const MODEL_LOAD_READS: usize = 10;
+const MODEL_LOAD_PAUSE: Duration = Duration::from_millis(500);
+
+async fn read_models(endpoint: &Endpoint) -> Result<Value> {
+    endpoint
+        .json_query_limited("api/model", &[], None, 16 * 1024 * 1024)
+        .await
+        .map_err(|_| unavailable("OpenCode 2 model inventory is unavailable"))
+}
+
 async fn probe_endpoint(
     url: &str,
     password: &str,
@@ -500,10 +510,19 @@ async fn probe_endpoint(
         Authentication::Basic("opencode".into(), password.to_string()),
         true,
     )?;
-    let models = endpoint
-        .json_query_limited("api/model", &[], None, 16 * 1024 * 1024)
-        .await
-        .map_err(|_| unavailable("OpenCode 2 model inventory is unavailable"))?;
+    let mut models = read_models(&endpoint).await?;
+    // A service that has just started answers before it has loaded its
+    // catalogs, so an empty list is asked again for a few seconds.
+    for _ in 0..MODEL_LOAD_READS {
+        if models["data"]
+            .as_array()
+            .is_none_or(|list| !list.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(MODEL_LOAD_PAUSE).await;
+        models = read_models(&endpoint).await?;
+    }
     let providers = endpoint
         .json_query_limited("api/provider", &[], None, 4 * 1024 * 1024)
         .await
@@ -557,6 +576,13 @@ async fn probe_endpoint(
             None => Observation::unknown("OPENCODE_NO_CONNECTION"),
         },
     };
+    if models["data"].as_array().is_some_and(Vec::is_empty)
+        && metadata.auth.value() == Some(&AuthState::Authenticated)
+    {
+        return Err(unavailable(
+            "OpenCode has not loaded its models yet; ask again in a moment",
+        ));
+    }
     if let Some(limits) = limits.as_ref() {
         let go_route = metadata
             .additional_routes

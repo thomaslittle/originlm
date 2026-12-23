@@ -605,15 +605,34 @@ fn opencode_desktop_gui_is_not_discovered_as_the_cli() {
             .all(|location| location.executable.as_deref() != Some(gui.as_path())),
         "desktop GUI must never be treated as the OpenCode CLI"
     );
-    assert!(
-        locations
-            .iter()
-            .any(|location| location.executable.as_deref() == Some(npm_cli.as_path()))
-    );
-    assert!(
-        locations
-            .iter()
-            .any(|location| location.executable.as_deref() == Some(bundled.as_path()))
+    // One entry, and the command-line install before the desktop app's copy.
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].executable.as_deref(), Some(npm_cli.as_path()));
+}
+
+#[test]
+fn several_opencode_copies_are_one_entry_the_shells_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = environment(tmp.path(), HostPlatform::Windows);
+    fs::create_dir_all(env.data_home.join("opencode")).unwrap();
+    let paths = [tmp.path().join("later"), tmp.path().join("first")];
+    for path in &paths {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("opencode.cmd"), b"DO_NOT_EXECUTE").unwrap();
+    }
+    env.search_path = vec![paths[1].clone(), paths[0].clone()];
+    let result = scan(&env);
+    let connections: Vec<_> = result
+        .snapshot
+        .connections
+        .iter()
+        .filter(|c| c.provider_id == "opencode")
+        .collect();
+    assert_eq!(connections.len(), 1);
+    assert!(!connections[0].display_name.contains("Installation"));
+    assert_eq!(
+        result.locations[&connections[0].id].executable,
+        Some(paths[1].join("opencode.cmd"))
     );
 }
 
