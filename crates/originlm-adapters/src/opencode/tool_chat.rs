@@ -17,6 +17,10 @@ use std::{
 };
 use tokio::{sync::Mutex, task::JoinHandle};
 
+/// How long a server that no longer answers is given to end. A close as a whole
+/// may take 2 seconds.
+const ENDING: Duration = Duration::from_millis(500);
+
 /// All that is needed to start the server of a chat again.
 #[derive(Clone)]
 pub(super) struct Origin {
@@ -164,8 +168,14 @@ impl Agent for ToolChat {
             if let Some(server) = slot.as_mut()
                 && !server.exited()
             {
-                match chat.client.close().await {
-                    Ok(()) => {
+                // A server that broke off an answer may still be ending. Then
+                // go on as with a stopped one.
+                let closed = tokio::select! {
+                    closed = chat.client.close() => Some(closed),
+                    _ = server.end() => None,
+                };
+                match closed {
+                    Some(Ok(())) => {
                         server.shutdown().await;
                         *slot = None;
                         if let Some(note) = chat.note.take() {
@@ -173,9 +183,13 @@ impl Agent for ToolChat {
                         }
                         return Ok(());
                     }
-                    Err(error) if !server.exited() => return Err(error),
-                    // It ended just now: go on as with a stopped one.
-                    Err(_) => {}
+                    Some(Err(error)) => {
+                        let ending = tokio::time::timeout(ENDING, server.end());
+                        if ending.await.is_err() {
+                            return Err(error);
+                        }
+                    }
+                    None => {}
                 }
             }
             // Only a server can remove the chat from the person's list, and
