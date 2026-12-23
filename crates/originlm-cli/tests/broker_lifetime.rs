@@ -397,6 +397,8 @@ async fn scores_are_asked_for_only_after_the_yes() {
     let directory = tempfile::tempdir().unwrap();
     let address = endpoint();
     let admin_file = directory.path().join("admin-token.json");
+    let grants_file = directory.path().join("grants.json");
+    std::fs::write(&grants_file, r#"{"schemaVersion":1,"apps":[]}"#).unwrap();
     let (gate, seen) = outside_gate().await;
     let mut command = Command::new(env!("CARGO_BIN_EXE_originlm"));
     for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
@@ -410,6 +412,8 @@ async fn scores_are_asked_for_only_after_the_yes() {
             "--ipc",
             &address,
             "--independent",
+            "--grants-file",
+            grants_file.to_str().unwrap(),
             "--admin-token-file",
             admin_file.to_str().unwrap(),
             "--idle-timeout",
