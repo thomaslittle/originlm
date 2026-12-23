@@ -1,4 +1,4 @@
-import sys,json
+import sys,json,time
 mode=sys.argv[1]
 # Persisted sessions name (--session-id) or reattach (--resume) the native id.
 SID='fixture-session'
@@ -32,10 +32,14 @@ for line in sys.stdin:
    assert c[2]=={'type':'text','text':'describe'}, c[2]
   else:assert isinstance(r['message']['content'],str)
   if mode=='tool':send({'type':'control_request','request_id':'native-permission','request':{'subtype':'can_use_tool','tool_name':'Bash','input':{'command':'echo prohibited'}}});continue
-  if mode in ('host_tool','slow_host_tool'):
+  if mode in ('host_tool','slow_host_tool','long_host_tool'):
    send({'type':'system','subtype':'init','session_id':SID,'tools':['mcp__design__echo_color']})
    send({'type':'stream_event','session_id':SID,'event':{'type':'content_block_start','index':0,'content_block':{'type':'tool_use','id':'tu-1','name':'mcp__design__echo_color','input':{}}}})
    send({'type':'assistant','session_id':SID,'message':{'content':[{'type':'tool_use','id':'tu-1','name':'mcp__design__echo_color','input':{'color':'red'}}]}})
+   # Seven seconds of nothing but progress: a caller with a shorter silence limit must wait.
+   for i in range(14 if mode=='long_host_tool' else 0):
+    time.sleep(0.5)
+    send({'type':'tool_progress','tool_use_id':f'tu-1-heartbeat-{i}','tool_name':'mcp__design__echo_color','parent_tool_use_id':'tu-1','elapsed_time_seconds':i,'heartbeat':True,'session_id':SID})
    if mode=='slow_host_tool':send({'type':'tool_progress','tool_use_id':'tu-1-heartbeat-0','tool_name':'mcp__design__echo_color','parent_tool_use_id':'tu-1','elapsed_time_seconds':30,'heartbeat':True,'written_at':'2026-01-01T00:00:00.000Z','session_id':SID,'uuid':'00000000-0000-4000-8000-000000000001'})
    send({'type':'user','session_id':SID,'message':{'role':'user','content':[{'type':'tool_result','tool_use_id':'tu-1','content':'red'}]}})
    if mode=='slow_host_tool':send({'type':'tool_use_summary','summary':'Echoed a color','preceding_tool_use_ids':['tu-1'],'uuid':'00000000-0000-4000-8000-000000000002','session_id':SID})

@@ -10,6 +10,8 @@ const MINUTE: Duration = Duration::from_secs(60);
 struct Slow {
     reports: u32,
     then_silent: bool,
+    /// Reports through `alive` instead of an event.
+    quietly: bool,
 }
 impl Agent for Slow {
     fn turn<'a>(
@@ -21,7 +23,11 @@ impl Agent for Slow {
         Box::pin(async move {
             for _ in 0..self.reports {
                 tokio::time::sleep(5 * MINUTE).await;
-                cx.emit(EventPayload::TextDelta { text: "x".into() })?;
+                if self.quietly {
+                    cx.alive();
+                } else {
+                    cx.emit(EventPayload::TextDelta { text: "x".into() })?;
+                }
             }
             if self.then_silent {
                 std::future::pending::<()>().await;
@@ -77,13 +83,16 @@ async fn run(agent: impl Agent + 'static) -> (SessionState, Duration, Option<Str
 
 #[tokio::test(start_paused = true)]
 async fn a_long_turn_that_keeps_reporting_goes_on() {
-    let (state, took, error) = run(Slow {
-        reports: 8,
-        then_silent: false,
-    })
-    .await;
-    assert_eq!((state, error), (SessionState::Completed, None));
-    assert!(took >= 40 * MINUTE, "{took:?}");
+    for quietly in [false, true] {
+        let (state, took, error) = run(Slow {
+            reports: 8,
+            then_silent: false,
+            quietly,
+        })
+        .await;
+        assert_eq!((state, error), (SessionState::Completed, None));
+        assert!(took >= 40 * MINUTE, "{took:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -92,6 +101,7 @@ async fn a_silent_turn_ends_ten_minutes_after_its_last_sign_of_life() {
         let (state, took, error) = run(Slow {
             reports,
             then_silent: true,
+            quietly: false,
         })
         .await;
         assert_eq!(state, SessionState::Error);
