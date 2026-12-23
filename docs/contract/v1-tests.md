@@ -1,6 +1,6 @@
 # The tests of contract v1
 
-The steps for the tests named in [contract v1](v1.md), section 15. **Draft, 2026-12-23. None of them exists as code yet and none has run.** "Expected today" is a reading of main at `87f40b7`, not a result.
+The steps for the tests named in [contract v1](v1.md), section 15. **Draft, 2026-12-23.** OriginLM's part of 01, 03, 04, 05, 08, 10 and 11 is in `crates/originlm-service/tests/contract_v1.rs`; it covers the steps that need no new method. "Expected today" is a reading of main at `87f40b7`, not a result.
 
 ## Rules for all of them
 
@@ -205,13 +205,4 @@ This clause is the app's. OriginLM's part is that hiding changes nothing for oth
 
 ## The "not yet" list
 
-It starts with this content, once the tests exist and have shown these results:
-
-| Test | Reason | Cured by |
-|---|---|---|
-| 01, 02, 07, 09 | No shared catalog with generation, source and time | the catalog |
-| 03 | Ids contain the program's path | route ids and aliases |
-| 05 | Cached tokens and plans | cost |
-| 06, 11, forbidden | No consent, list of connections or terms | consent |
-| 11 | OriginLM's copy is deleted | the conversation copy |
-| 10 | "Busy" and "already sent" look the same | the conversation copy |
+It is [not-yet.md](not-yet.md), and the tests read it. It names for each test the exact point where it stops, why, and what cures it, and which tests are not written yet.
