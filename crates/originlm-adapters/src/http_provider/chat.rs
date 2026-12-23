@@ -269,6 +269,7 @@ impl Chat {
             let Some(packet) = packet else {
                 continue;
             };
+            cx.alive();
             if packet == "[DONE]" {
                 if !terminal {
                     return Err(invalid());

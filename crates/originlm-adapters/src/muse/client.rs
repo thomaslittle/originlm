@@ -434,6 +434,9 @@ impl MuseAgent {
                     }
                 }
             };
+            if frame["params"]["sessionId"] == self.session.as_str() {
+                cx.alive();
+            }
             for action in state.handle(&frame) {
                 match action {
                     Action::Emit(payload) => cx.emit(payload)?,

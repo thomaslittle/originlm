@@ -318,6 +318,9 @@ impl AcpAgent {
              let _=tokio::time::timeout(Duration::from_millis(300),self.wire.peer.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}}))).await;
              return Err(DomainError::new(ErrorCode::Cancelled,"ACP turn cancelled"));
             }};
+            if response["params"]["sessionId"] == sid {
+                cx.alive();
+            }
             if response.get("method").is_some() {
                 if response.get("id").is_some() {
                     if self.host_permission(&response, &sid).await? {

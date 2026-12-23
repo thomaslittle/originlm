@@ -176,6 +176,7 @@ impl Client {
             if body["sessionID"] != id {
                 continue;
             }
+            cx.alive();
             if matches!(
                 kind,
                 "session.execution.started"

@@ -48,7 +48,14 @@ fn peer(script: &str, mode: &str) -> LaunchSpec {
     }
 }
 async fn run_turn(agent: Box<dyn Agent>, model: &Model, options: Value) -> (SessionState, String) {
-    let runtime = Runtime::new();
+    run_turn_on(Runtime::new(), agent, model, options).await
+}
+async fn run_turn_on(
+    runtime: Runtime,
+    agent: Box<dyn Agent>,
+    model: &Model,
+    options: Value,
+) -> (SessionState, String) {
     let session = runtime
         .insert(
             "owner",
@@ -67,7 +74,7 @@ async fn run_turn(agent: Box<dyn Agent>, model: &Model, options: Value) -> (Sess
         .start("owner", &session.id, "call echo_color".into(), "1".into())
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while matches!(
             runtime.get("owner", &session.id).unwrap().state,
             SessionState::Running | SessionState::AwaitingApproval
@@ -197,6 +204,9 @@ async fn claude_session_deletes_the_config_on_close() {
     assert!(!dir.exists());
 }
 async fn claude_turn(mode: &str) -> (SessionState, String) {
+    claude_turn_on(Runtime::new(), mode).await
+}
+async fn claude_turn_on(runtime: Runtime, mode: &str) -> (SessionState, String) {
     let report = claude_client::probe_spec(peer("claude_peer.py", "normal"), "c", "r")
         .await
         .unwrap();
@@ -211,7 +221,13 @@ async fn claude_turn(mode: &str) -> (SessionState, String) {
         "c".into(),
         "r".into(),
     );
-    run_turn(agent, &model, json!({"reasoningEffort":"future-effort"})).await
+    run_turn_on(
+        runtime,
+        agent,
+        &model,
+        json!({"reasoningEffort":"future-effort"}),
+    )
+    .await
 }
 #[tokio::test]
 async fn claude_host_tool_is_allowed_and_reported_neutrally() {
@@ -238,6 +254,12 @@ async fn claude_host_tool_that_reports_progress_does_not_end_the_turn() {
             ("mcp__design__echo_color".into(), "completed".into())
         ]
     );
+}
+#[tokio::test]
+async fn claude_tool_progress_keeps_a_turn_going_past_the_silence_limit() {
+    let runtime = Runtime::new().with_silence_limit(Duration::from_secs(5));
+    let (state, events) = claude_turn_on(runtime, "long_host_tool").await;
+    assert_eq!(state, SessionState::Completed, "{events}");
 }
 #[tokio::test]
 async fn claude_host_server_that_fails_to_connect_fails_the_session() {

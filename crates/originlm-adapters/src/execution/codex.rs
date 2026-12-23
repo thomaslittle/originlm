@@ -456,6 +456,9 @@ impl CodexAgent {
             {
                 return Err(failure(ErrorCode::SessionRouteMismatch));
             }
+            if p["threadId"] == thread {
+                cx.alive();
+            }
             if message.get("id").is_some() {
                 if ![
                     "item/commandExecution/requestApproval",
