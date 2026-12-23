@@ -685,8 +685,17 @@ async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
     let next = Chat::new(world.open(Some("one"), false).await.unwrap());
     next.say("mark:next call:originlm_one_look").await;
     assert_eq!(*world.seen.ran.lock().unwrap(), ["two/look", "one/look"]);
+    // A server without a chat takes the dead one's from the person's list.
+    let state = World::scope(world.root.path()).state_home;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while chats(&state).len() > 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the chat must leave the person's list");
     let servers = own_servers(&world);
-    assert_eq!(servers.len(), 3, "{servers:?}");
+    assert_eq!(servers.len(), 4, "{servers:?}");
     two.close().await;
     next.close().await;
     drop(one);
