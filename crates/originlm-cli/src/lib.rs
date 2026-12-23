@@ -57,8 +57,8 @@ Usage:
       [--allow-writes] [--allow-native-policy] [--review-native-requests] [--allow-paid-options]
       [--warm-metadata] [--no-metadata-cache]
   Reusable provider grants: --allow-metadata PROVIDER --allow-execution PROVIDER
-  --allow-usage cursor additionally reads Cursor's own dashboard allowances with the
-  session token stored by Cursor; the token is never logged, serialized or exported.
+  --allow-usage cursor is accepted and reads nothing more: Cursor does not report
+  usage to other programs. It makes a probe wait for the usage other clients report.
   Kiro is metadata-only in this release: --allow-metadata kiro reads the CLI version,
   whoami sign-in state and account model list.
   --executable-only-provider PROVIDER may repeat for known discovery providers; retains private executable candidates without publishing their profiles or routes.
@@ -226,7 +226,8 @@ async fn execute(args: Args) -> Result<()> {
         declarations,
         state_dir,
         chatgpt,
-        args.usage_providers.contains("cursor"),
+        // Whoever asked for usage waits for it; a model list does not.
+        matches!(args.action, Action::Mcp | Action::Usage) || !args.usage_providers.is_empty(),
     );
     if let Some(home) = args.home.clone().or_else(|| {
         originlm_discovery::ScanEnvironment::from_process()

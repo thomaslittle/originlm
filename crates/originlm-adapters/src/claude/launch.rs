@@ -246,10 +246,12 @@ pub fn persisted_session_exists(profile_home: &Path, session_id: &str) -> bool {
             .is_ok_and(|meta| meta.is_file())
     })
 }
+/// `wants_usage`: the caller shows plan usage and can wait for it.
 pub async fn probe(
     located: LocatedClient,
     connection: String,
     route: String,
+    wants_usage: bool,
 ) -> Result<ConnectionMetadata> {
     let dir = tempfile::tempdir().map_err(|_| {
         DomainError::new(
@@ -257,5 +259,10 @@ pub async fn probe(
             "Isolated workspace unavailable",
         )
     })?;
-    super::client::probe_spec(launch(&located, dir.path().into())?, &connection, &route).await
+    let spec = launch(&located, dir.path().into())?;
+    if wants_usage {
+        super::client::probe_spec_with_usage(spec, &connection, &route).await
+    } else {
+        super::client::probe_spec(spec, &connection, &route).await
+    }
 }

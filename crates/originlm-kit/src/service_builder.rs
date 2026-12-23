@@ -136,7 +136,7 @@ pub fn build_service_with_cursor_usage(
     declarations: Arc<BillingDeclarations>,
     state_dir: Option<std::path::PathBuf>,
     chatgpt: Option<(Arc<AuthManager>, String)>,
-    cursor_usage: bool,
+    reads_usage: bool,
 ) -> Arc<NativeService> {
     let metadata_registry = registry.clone();
     let metadata_native = native_registry.clone();
@@ -161,7 +161,7 @@ pub fn build_service_with_cursor_usage(
                     native_profile,
                     native_browser,
                     chatgpt,
-                    cursor_usage,
+                    reads_usage,
                 )
                 .await?;
                 declarations.apply(&provider, &mut report);
@@ -196,7 +196,7 @@ async fn probe_metadata(
     native_profile: Option<originlm_adapters::native_clients::config::NativeProfile>,
     native_browser: Option<std::path::PathBuf>,
     chatgpt: Option<(Arc<AuthManager>, String)>,
-    cursor_usage: bool,
+    reads_usage: bool,
 ) -> originlm_contracts::Result<originlm_contracts::ConnectionMetadata> {
     located.validate_executable()?;
     if located.provider_id == "codex_managed" {
@@ -301,7 +301,7 @@ async fn probe_metadata(
     }
     match located.provider_id.as_str() {
         "codex" => codex::probe(located, connection, route).await,
-        "claude_code" => claude::probe(located, connection, route).await,
+        "claude_code" => claude::probe(located, connection, route, reads_usage).await,
         "grok" => originlm_adapters::grok::probe(located, connection, route).await,
         "opencode" => {
             let executable = located.executable.clone().ok_or_else(|| {
@@ -322,11 +322,20 @@ async fn probe_metadata(
             originlm_adapters::muse::probe(&executable, &connection, &route).await
         }
         "cursor" => {
-            originlm_adapters::cursor::probe(located, &connection, &route, cursor_usage).await
+            originlm_adapters::cursor::probe(located, &connection, &route, reads_usage).await
         }
         "kiro" => originlm_adapters::kiro::probe(located, &connection, &route).await,
-        "github_copilot" => originlm_adapters::plan_usage::copilot(&connection, &route).await,
-        "pi" => originlm_adapters::plan_usage::pi(&located.profile_home, &connection, &route).await,
+        // Neither reports usage to other programs.
+        "github_copilot" => Ok(originlm_adapters::plan_usage::empty_metadata(
+            &connection,
+            &route,
+            vec!["COPILOT_USAGE_NOT_REPORTED".into()],
+        )),
+        "pi" => Ok(originlm_adapters::plan_usage::empty_metadata(
+            &connection,
+            &route,
+            vec!["PI_USAGE_NOT_REPORTED".into()],
+        )),
         _ => Err(DomainError::new(
             ErrorCode::CapabilityUnsupported,
             "No metadata adapter registered",

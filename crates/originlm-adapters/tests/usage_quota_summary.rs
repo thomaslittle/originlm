@@ -14,7 +14,7 @@ fn used(window: &UsageWindow) -> String {
 }
 
 #[test]
-fn claude_oauth_usage_payload_yields_session_weekly_and_scoped_windows() {
+fn claude_usage_payload_yields_session_weekly_and_scoped_windows() {
     let payload = json!({
         "five_hour":{"utilization":27.0,"resets_at":"2026-11-22T12:00:00.250985+00:00"},
         "seven_day":{"utilization":25.0,"resets_at":"2026-11-28T21:00:00.251004+00:00"},

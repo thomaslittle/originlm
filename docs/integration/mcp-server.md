@@ -53,7 +53,7 @@ Pi · Default profile  ·  live, read 11s ago
 
 Detected without a usage reading:
   Codex · Additional profile 2                 no usage: not signed in
-  Gemini CLI · Default profile                 no usage: Gemini CLI signs in with a Gemini API key here; that is metered and Google publishes no usage endpoint for a key
+  Gemini CLI · Default profile                 no usage: Gemini CLI does not report usage to other programs
   Muse Code · Default profile                  no usage: Muse reports usage only after this login has run a turn
   OpenCode · Default profile · Installation 1  no usage: this installation's runtime is missing
   LM Studio · Default profile                  detected; usage unavailable (local runtime; LM Studio has no plan quota)
@@ -72,15 +72,15 @@ source that provider's own client uses. No model turn is started.
 
 | Provider | Usage source | What is shown |
 | --- | --- | --- |
-| Claude Code | Anthropic OAuth usage endpoint with Claude Code’s saved login, falling back to the Claude Code control protocol `get_usage` when the direct reading is unavailable | 5-hour session, weekly (all models), weekly per model, monthly spend when enabled |
+| Claude Code | The Claude Code control request `get_usage`, answered by Claude Code itself | 5-hour session, weekly (all models), weekly per model, monthly spend when enabled |
 | Codex | Codex app-server rate limits | Each window Codex reports, named by its length (`5 hr`, `Weekly`), monthly credits |
-| Cursor | Cursor dashboard `GetCurrentPeriodUsage`, with the session token Cursor stores | Included usage (and API usage when non-zero) |
+| Cursor | None: Cursor does not report usage to other programs | Listed with that reason |
 | OpenCode | The local OpenCode service's workspace limits | Rolling, weekly and monthly OpenCode Go limits |
 | Muse Code | Muse `usage/read` | Plan windows once Muse has observed usage for the login; until then the row says so |
 | Grok | Grok's ACP `_x.ai/billing` extension | Credit usage for the current period (weekly for SuperGrok) and the tier |
-| Gemini CLI | Google Code Assist `retrieveUserQuota` with the CLI's saved Google login | Per-model quota for a Google-login profile. A Gemini API key or Vertex AI profile has no plan quota, and the row says which |
-| GitHub Copilot | `api.github.com/copilot_internal/user` for the GitHub account signed in to `gh` | Premium requests, chat and completions allowances, monthly reset |
-| Pi | OpenRouter `/api/v1/key` for an OpenRouter login saved in Pi | Dollars used on the key, and the limit when one is set. Other Pi logins have no usage call |
+| Gemini CLI | None: Gemini CLI does not report usage to other programs | Listed with that reason |
+| GitHub Copilot | None: Copilot does not report usage to other programs | Listed with that reason |
+| Pi | None: Pi does not report usage to other programs | Listed with that reason |
 | Ollama | None: the local API reports sign-in and plan (`/api/me`), not cloud usage limits | Listed as usage unavailable |
 | LM Studio | None: local runtime with no plan quota | Listed as usage unavailable |
 
