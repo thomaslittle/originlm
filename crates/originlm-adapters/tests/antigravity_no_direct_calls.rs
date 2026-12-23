@@ -16,10 +16,18 @@ use std::{
     },
 };
 
+const PROBE: &str = "ORIGINLM_TEST_PROBE_CHILD";
+
 /// A CLI profile holding a usable (synthetic) token file. A probe that reads it
 /// and calls Google goes through the proxy below, which counts the connection.
 #[tokio::test]
 async fn a_probe_makes_no_request_of_its_own_with_a_saved_sign_in() {
+    if std::env::var_os(PROBE).is_some() {
+        probe_a_saved_sign_in().await;
+        return;
+    }
+    // Tests may not change their own environment, so the probe runs in a copy of
+    // this test whose proxy settings lead to the listener below.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(AtomicUsize::new(0));
@@ -31,16 +39,28 @@ async fn a_probe_makes_no_request_of_its_own_with_a_saved_sign_in() {
             let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n");
         }
     });
-    // SAFETY: this test binary holds one test; nothing else reads the
-    // environment while it is set.
-    unsafe {
-        for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
-            std::env::set_var(name, &proxy);
-        }
-        std::env::remove_var("NO_PROXY");
-        std::env::remove_var("no_proxy");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args([
+            "--exact",
+            "a_probe_makes_no_request_of_its_own_with_a_saved_sign_in",
+        ])
+        .env(PROBE, "1")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy");
+    for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        child.env(name, &proxy);
     }
+    let output = child.output().unwrap();
+    assert_eq!(requests.load(Ordering::SeqCst), 0, "no request of its own");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
 
+async fn probe_a_saved_sign_in() {
     let home = tempfile::tempdir().unwrap();
     let profile_home = home.path().join(".gemini").join("antigravity-cli");
     std::fs::create_dir_all(&profile_home).unwrap();
@@ -70,7 +90,6 @@ async fn a_probe_makes_no_request_of_its_own_with_a_saved_sign_in() {
     };
     let outcome = probe(&profile, &located, "connection", "route", None).await;
 
-    assert_eq!(requests.load(Ordering::SeqCst), 0, "no request of its own");
     assert_eq!(
         outcome.expect_err("nothing is started or read").message,
         "Antigravity comes with the next OriginLM version."
