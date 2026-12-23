@@ -13,7 +13,7 @@ port=next(int(a.split('=')[1]) for a in sys.argv if a.startswith('--port='))
 state=Path(os.environ['XDG_STATE_HOME'])
 (state/f'argv-{port}').write_text(json.dumps(sys.argv))
 login='Basic '+base64.b64encode(('opencode:'+os.environ['OPENCODE_SERVER_PASSWORD']).encode()).decode()
-config=json.loads((Path(os.environ['XDG_CONFIG_HOME'])/'opencode/opencode.json').read_text())
+config=json.loads((Path(os.environ['OPENCODE_CONFIG_DIR'])/'opencode.json').read_text())
 model_url=config['providers']['fixture']['settings']['baseURL']+'/chat/completions'
 policies=json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT','{}')).get('policies',[])
 for name in config.get('mcp',{}).get('servers',{}):

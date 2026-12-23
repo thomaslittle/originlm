@@ -27,12 +27,15 @@ use std::{
 
 const PASSWORD: &str = "fixture-password-for-tests";
 
+/// Things seen, each with the mark of its turn.
+type Marked<T> = Arc<Mutex<Vec<(String, T)>>>;
+
 /// What the model was offered, by the mark in its prompt, and which tools ran.
 #[derive(Clone, Default)]
 struct Seen {
-    offered: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+    offered: Marked<Vec<String>>,
     /// Everything said in the chat, as the model got it at that mark.
-    said: Arc<Mutex<Vec<(String, String)>>>,
+    said: Marked<String>,
     ran: Arc<Mutex<Vec<String>>>,
     /// How often an OpenCode server came to a tool server for the first time.
     met: Arc<Mutex<usize>>,
@@ -177,7 +180,7 @@ impl World {
         let root = tempfile::tempdir().unwrap();
         let (scope, folder) = (Self::scope(root.path()), Self::folder(root.path()));
         for dir in [
-            &scope.config_home.join("opencode"),
+            &scope.config_home,
             &scope.data_home,
             &scope.state_home.join("opencode"),
             &folder,
@@ -195,11 +198,7 @@ impl World {
             "settings":{"baseURL":format!("{url}/v1"),"apiKey":"none"},
             "models":{"m":{"name":"M","limit":{"context":100000,"output":1000}}}
         }}});
-        std::fs::write(
-            scope.config_home.join("opencode/opencode.json"),
-            config.to_string(),
-        )
-        .unwrap();
+        std::fs::write(scope.config_home.join("opencode.json"), config.to_string()).unwrap();
 
         let person_port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -602,7 +601,7 @@ async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
 async fn the_persons_tool_servers_are_started_only_for_a_chat_that_may_use_them() {
     let world = World::new(python()).await;
     let scope = World::scope(world.root.path());
-    let path = scope.config_home.join("opencode/opencode.json");
+    let path = scope.config_home.join("opencode.json");
     let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     config["mcp"] = json!({"servers":{"theirs":{"type":"local","command":["never-run"]}}});
     std::fs::write(&path, config.to_string()).unwrap();
