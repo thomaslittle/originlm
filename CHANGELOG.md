@@ -1,12 +1,6 @@
 # Changelog
 
-## 0.1.0-alpha.30
-
-- Keep both local npm command shims under the SDK package and verify both start the packaged helper.
-- Show Antigravity IDE and agy CLI quota as distinct profiles, and show progress while the CLI checks provider usage.
-- Align the install and usage guides with the alpha release and current provider behavior.
-
-## Unreleased
+## 0.1.0-alpha.31
 
 - fix(cli): `originlm serve --stdio` could end itself in the middle of a turn on Windows (exit code 2, `Timeout`). Each read of a pipe that waits holds one blocking thread there, and the helper had four: two native clients that were silent, such as the turn's own and one that reads the plan usage, held them all, and the next answer could not be written within 5 seconds. The helper now uses Tokio's default limit, as `originlm-native-host` does.
 - fix(opencode): an OpenCode 2 sign-in made only with an OpenCode Go key was reported as needing sign-in (`OPENCODE_NO_CONNECTION`), because only the Console integration (`/api/integration/opencode`) was checked. The OpenCode Go integration (`/api/integration/opencode-go`) is now checked too; a saved connection in either reports the connection as authenticated, still as OpenCode-reported evidence.
@@ -14,6 +8,12 @@
 - **Antigravity is not in this version.** OriginLM no longer reads any Antigravity sign-in on the computer (the `gemini:antigravity` credential-store entry, the `agy` token file, the IDE's state database, T3 Code's folders), no longer calls Google with one, and does not start `agy` or the Antigravity ACP server: `agy` 1.5+ uses one Google sign-in for the whole machine unless told otherwise. It comes back with an account signed in through OriginLM, in a folder of its own.
 - **OriginLM reads no saved login of another program any more**, and calls no provider with one. Claude Code's plan usage comes from Claude Code itself (`get_usage`, given 45 seconds where usage was asked for; slower than before). Gemini CLI, GitHub Copilot, Cursor and Pi do not report usage to other programs, and their rows say so.
 - fix(claude): a model list no longer waits for the plan usage. `connections.probe` answers once Claude Code has reported its models and has given usage 2 seconds; `olm usage`, the MCP server and hosts that asked for usage still wait for it.
+
+## 0.1.0-alpha.30
+
+- Keep both local npm command shims under the SDK package and verify both start the packaged helper.
+- Show Antigravity IDE and agy CLI quota as distinct profiles, and show progress while the CLI checks provider usage.
+- Align the install and usage guides with the alpha release and current provider behavior.
 
 ## 0.1.0-alpha.29 - 2026-11-22
 
