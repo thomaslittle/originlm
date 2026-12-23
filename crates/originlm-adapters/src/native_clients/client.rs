@@ -80,34 +80,21 @@ pub async fn probe(
         }
         Err(error) => Err(error),
     };
-    // Antigravity and Gemini CLI report quota only through Google Code
-    // Assist, not ACP. Read it with the profile's own saved login even when
-    // the ACP launch or handshake failed: usage does not depend on it.
+    // Gemini CLI reports quota only through Google Code Assist, not ACP. Read
+    // it with the profile's own saved login even when the ACP launch or
+    // handshake failed: usage does not depend on it. Antigravity's sign-in is
+    // its own program's alone and is never read.
     let (mut metadata, acp_error) = match result {
         Ok(metadata) => (metadata, None),
-        Err(error)
-            if matches!(
-                profile.provider,
-                NativeProvider::Antigravity | NativeProvider::GeminiCli
-            ) =>
-        {
-            (
-                crate::plan_usage::empty_metadata(connection, route, vec![]),
-                Some(error),
-            )
-        }
+        Err(error) if profile.provider == NativeProvider::GeminiCli => (
+            crate::plan_usage::empty_metadata(connection, route, vec![]),
+            Some(error),
+        ),
         Err(error) => return Err(error),
     };
-    let usage = match profile.provider {
-        NativeProvider::Antigravity => {
-            Some(crate::plan_usage::antigravity(&profile.profile_home, connection, route).await)
-        }
-        NativeProvider::GeminiCli => {
-            Some(crate::plan_usage::gemini(&profile.profile_home, connection, route).await)
-        }
-        _ => None,
-    };
-    if let Some((pools, tier, diagnostics)) = usage {
+    if profile.provider == NativeProvider::GeminiCli {
+        let (pools, tier, diagnostics) =
+            crate::plan_usage::gemini(&profile.profile_home, connection, route).await;
         metadata
             .diagnostics
             .retain(|code| code != "ACCOUNT_QUOTA_NOT_REPORTED_BY_ACP");
@@ -124,18 +111,6 @@ pub async fn probe(
     // The usage diagnostics travel in the error text (as `[CODE,...]`), so a
     // caller can still say why there is no reading.
     if let Some(mut error) = acp_error {
-        // The Antigravity CLI's and IDE's own profiles never get an ACP server
-        // (see `launch`): they have no catalog to protect, and their usage
-        // diagnostics are the answer rather than a runtime failure.
-        let usage_only = profile.provider == NativeProvider::Antigravity
-            && error.code == ErrorCode::RuntimeMissing
-            && crate::antigravity_login::owner(&profile.profile_home).is_some();
-        if usage_only {
-            metadata
-                .diagnostics
-                .push("ANTIGRAVITY_PROFILE_USAGE_ONLY".into());
-            return Ok(metadata);
-        }
         if metadata.quota_pools.is_empty() {
             if !metadata.diagnostics.is_empty() {
                 error.message = format!("{} [{}]", error.message, metadata.diagnostics.join(","));

@@ -1,0 +1,117 @@
+//! Antigravity's saved Google sign-in belongs to Google's own program.
+//! Google's terms forbid using it "within third-party software ... outside the
+//! official Antigravity runtime", so no probe may read it or call Google
+//! itself.
+use originlm_adapters::native_clients::{
+    client::probe,
+    config::{NativeProfile, NativeProvider},
+};
+use std::{
+    io::Write as _,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+/// A CLI profile holding a usable (synthetic) token file. A probe that reads it
+/// and calls Google goes through the proxy below, which counts the connection.
+#[tokio::test]
+async fn a_probe_makes_no_request_of_its_own_with_a_saved_sign_in() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let seen = requests.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            seen.fetch_add(1, Ordering::SeqCst);
+            let mut stream = stream;
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n");
+        }
+    });
+    // SAFETY: this test binary holds one test; nothing else reads the
+    // environment while it is set.
+    unsafe {
+        for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+            std::env::set_var(name, &proxy);
+        }
+        std::env::remove_var("NO_PROXY");
+        std::env::remove_var("no_proxy");
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let profile_home = home.path().join(".gemini").join("antigravity-cli");
+    std::fs::create_dir_all(&profile_home).unwrap();
+    std::fs::write(
+        profile_home.join("antigravity-oauth-token"),
+        r#"{"token":{"access_token":"synthetic","expiry":"2999-01-01T00:00:00Z"}}"#,
+    )
+    .unwrap();
+    let executable = home
+        .path()
+        .join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    let profile = NativeProfile {
+        id: "connection".into(),
+        label: "antigravity".into(),
+        provider: NativeProvider::Antigravity,
+        executable: executable.clone(),
+        profile_home: profile_home.clone(),
+        auth_method: None,
+        billing: None,
+    };
+    let located = originlm_discovery::LocatedClient {
+        provider_id: "antigravity".into(),
+        profile_home,
+        executable: Some(executable),
+        executable_identity: None,
+        scope: None,
+    };
+    let outcome = probe(&profile, &located, "connection", "route", None).await;
+
+    assert_eq!(requests.load(Ordering::SeqCst), 0, "no request of its own");
+    assert_eq!(
+        outcome.expect_err("nothing is started or read").message,
+        "Antigravity comes with the next OriginLM version."
+    );
+}
+
+fn sources(directory: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            sources(&path, out);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The credential store entry, the token file, the IDE database key and
+/// Google's quota calls appear in no crate's code.
+#[test]
+fn no_code_names_the_saved_sign_in_or_the_quota_calls() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = vec![];
+    for entry in std::fs::read_dir(crates).unwrap().flatten() {
+        sources(&entry.path().join("src"), &mut files);
+    }
+    // In a packaged crate there are no sibling sources to read.
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for forbidden in [
+            "gemini:antigravity",
+            "antigravity-oauth-token",
+            "antigravityUnifiedStateSync",
+            "retrieveUserQuotaSummary",
+            "antigravity/hub/",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{} names {forbidden}",
+                file.display()
+            );
+        }
+    }
+}

@@ -43,7 +43,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "usage",
             "title": "Provider plan usage",
-            "description": "Every AI provider and profile OriginLM detects on this machine, with plan usage wherever a usage source exists (Claude Code, Codex, Cursor, OpenCode, Muse, Grok, Antigravity, Gemini CLI, GitHub Copilot, Pi): percent used and remaining per window (5-hour, weekly, model-specific, monthly credits), reset times, account and plan. Reads the providers' own usage endpoints through their installed clients; never starts a model turn. Each provider says whether its numbers are live or cached and how old they are. A detected provider without a usage source is still listed and marked so. A missing window is unknown, not zero.",
+            "description": "Every AI provider and profile OriginLM detects on this machine, with plan usage wherever a usage source exists (Claude Code, Codex, Cursor, OpenCode, Muse, Grok, Gemini CLI, GitHub Copilot, Pi): percent used and remaining per window (5-hour, weekly, model-specific, monthly credits), reset times, account and plan. Reads the providers' own usage endpoints through their installed clients; never starts a model turn. Each provider says whether its numbers are live or cached and how old they are. A detected provider without a usage source is still listed and marked so. A missing window is unknown, not zero.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -571,16 +571,6 @@ fn reading_missing_reason(row: &Value) -> Option<String> {
             "Pi login `{}` has no usage source",
             name.to_ascii_lowercase()
         )
-    } else if has("ANTIGRAVITY_DIRECT_LOGIN_AVAILABLE") {
-        "skipped because a native Antigravity login is available".to_owned()
-    } else if has("ANTIGRAVITY_T3_LOGIN_EXPIRED") {
-        "the saved T3 Code login has expired; open T3 Code to renew it".to_owned()
-    } else if has("ANTIGRAVITY_IDE_LOGIN_EXPIRED") {
-        "the Antigravity app's saved login has expired; open Antigravity to renew it".to_owned()
-    } else if has("ANTIGRAVITY_LOGIN_EXPIRED") {
-        "Antigravity's saved login has expired; open the agy CLI to renew it".to_owned()
-    } else if has("ANTIGRAVITY_CREDENTIAL") {
-        "no saved Antigravity login for this profile".to_owned()
     } else if has("GROK_BILLING_UNAVAILABLE") {
         "Grok did not answer its billing request".to_owned()
     } else if has("CURSOR_SESSION_TOKEN_UNAVAILABLE") || has("CURSOR_CLI_NOT_SIGNED_IN") {
@@ -674,25 +664,6 @@ pub fn usage_report(
             .unwrap_or_default();
         if let Some(ProbeOutcome::Failed(_, codes)) = probe {
             diagnostics.extend(codes.iter().map(|code| json!(code)));
-        }
-        // A previous quota snapshot cannot stand in for a missing login or
-        // for a fallback that was intentionally skipped.
-        if provider == "antigravity"
-            && diagnostics.iter().any(|code| {
-                matches!(
-                    code.as_str(),
-                    Some(
-                        "ANTIGRAVITY_DIRECT_LOGIN_AVAILABLE"
-                            | "ANTIGRAVITY_CREDENTIAL_NOT_FOUND"
-                            | "ANTIGRAVITY_LOGIN_EXPIRED"
-                            | "ANTIGRAVITY_IDE_LOGIN_EXPIRED"
-                            | "ANTIGRAVITY_T3_LOGIN_EXPIRED"
-                    )
-                )
-            })
-        {
-            windows.clear();
-            oldest = None;
         }
         let age = oldest.map(|observed| (now - observed).num_seconds().max(0));
         let probe_ok = matches!(probe, Some(ProbeOutcome::Ok(_)));
@@ -1211,31 +1182,6 @@ mod tests {
                 ]}
             ]
         })
-    }
-
-    #[test]
-    fn antigravity_auth_diagnostics_hide_cached_quota() {
-        for diagnostic in [
-            "ANTIGRAVITY_DIRECT_LOGIN_AVAILABLE",
-            "ANTIGRAVITY_CREDENTIAL_NOT_FOUND",
-        ] {
-            let mut state = snapshot();
-            state["connections"][1]["providerId"] = json!("antigravity");
-            state["connections"][1]["diagnostics"] = json!([diagnostic]);
-            let granted = BTreeSet::from(["antigravity".into()]);
-            let now = "2026-11-11T16:00:00Z".parse().unwrap();
-            let report = usage_report(
-                &state,
-                &granted,
-                Some(&granted),
-                &Default::default(),
-                now,
-                now,
-                false,
-            );
-            assert_eq!(report["providers"][0]["data"]["state"], "unavailable");
-            assert_eq!(report["providers"][0]["windows"], json!([]));
-        }
     }
 
     fn wanted() -> BTreeSet<String> {

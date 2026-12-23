@@ -258,21 +258,6 @@ async fn probe_metadata(
         )
         .await;
     }
-    if located.provider_id == "antigravity"
-        && located.executable.is_none()
-        && originlm_adapters::antigravity_login::owner(&located.profile_home).is_some()
-    {
-        let (pools, tier, diagnostics) =
-            originlm_adapters::plan_usage::antigravity(&located.profile_home, &connection, &route)
-                .await;
-        let mut metadata =
-            originlm_adapters::plan_usage::empty_metadata(&connection, &route, diagnostics);
-        metadata.quota_pools = pools;
-        if let Some(tier) = tier {
-            metadata.plan = tier;
-        }
-        return Ok(metadata);
-    }
     // A discovered ACP client is already an installed native profile. Probe it
     // with the same adapter instead of requiring a hand-authored
     // --native-profiles file; T3 Code does the equivalent through its ACP
@@ -280,15 +265,6 @@ async fn probe_metadata(
     if let Some(provider) = NativeProvider::from_id(&located.provider_id)
         && let Some(executable) = located.executable.clone()
     {
-        // The Antigravity ACP server is installed into its own profile home;
-        // the generic discovery root points at the CLI profile instead.
-        let mut located = located;
-        if provider == NativeProvider::Antigravity
-            && executable.file_name().and_then(|name| name.to_str()) == Some("agy_acp_server.par")
-            && let Some(parent) = executable.parent()
-        {
-            located.profile_home = parent.to_path_buf();
-        }
         let profile = NativeProfile {
             id: connection.clone(),
             label: provider.id().to_owned(),
