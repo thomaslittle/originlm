@@ -23,6 +23,8 @@ use std::{
 
 /// A broken promise: the short name of the point, and what was seen there.
 type Broken = (&'static str, String);
+/// Sessions opened: the model, and the native conversation gone on with.
+type Opened = Arc<Mutex<Vec<(String, Option<String>)>>>;
 type Outcome = std::result::Result<(), Broken>;
 
 macro_rules! must {
@@ -82,7 +84,7 @@ struct Fixture {
     inventory: Arc<Mutex<Option<Snapshot>>>,
     received: Arc<Mutex<Vec<Received>>>,
     /// Model, native session it was asked to continue.
-    opened: Arc<Mutex<Vec<(String, Option<String>)>>>,
+    opened: Opened,
 }
 
 struct Provider {
