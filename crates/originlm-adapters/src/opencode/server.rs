@@ -152,6 +152,23 @@ pub(super) async fn start_for_session(
     run(executable.into(), cwd, environment, Generation::Two).await
 }
 
+fn ended() -> DomainError {
+    DomainError::new(
+        ErrorCode::ProviderUnavailable,
+        "OpenCode server exited during startup",
+    )
+}
+fn not_ready() -> DomainError {
+    DomainError::new(ErrorCode::Timeout, "OpenCode server did not become ready")
+}
+/// `{"url":"http://127.0.0.1:PORT"}`, printed once the port is OpenCode's.
+fn announced_port(line: &str) -> Option<u16> {
+    let said: Value = serde_json::from_str(line).ok()?;
+    let port = said["url"].as_str()?.strip_prefix("http://127.0.0.1:")?;
+    port.trim_end_matches('/').parse().ok().filter(|p| *p != 0)
+}
+
+#[derive(Clone, Copy)]
 enum Generation {
     One,
     Two,
@@ -163,7 +180,13 @@ async fn run(
     mut environment: BTreeMap<OsString, OsString>,
     generation: Generation,
 ) -> Result<ManagedServer> {
-    let port = free_port()?;
+    // OpenCode 2 chooses a port itself and says which on its output. An app's
+    // secret goes to that server, and a port chosen here could be taken by
+    // another program before OpenCode has it.
+    let port = match generation {
+        Generation::One => free_port()?,
+        Generation::Two => 0,
+    };
     let secret = password();
     // Never an argument: other programs can read those.
     environment.insert("OPENCODE_SERVER_PASSWORD".into(), secret.clone().into());
@@ -187,18 +210,29 @@ async fn run(
         Generation::One => ManagedChild::spawn(spec)?,
         Generation::Two => ManagedChild::spawn_tied(spec)?,
     };
+    let deadline = Instant::now() + STARTUP;
+    let port = match generation {
+        Generation::One => port,
+        Generation::Two => {
+            let printed = child.printed(announced_port);
+            let said = tokio::time::timeout(STARTUP, printed).await;
+            match said {
+                Ok(Some(port)) => port,
+                other => {
+                    child.shutdown().await;
+                    return Err(if other.is_ok() { ended() } else { not_ready() });
+                }
+            }
+        }
+    };
     let endpoint = Endpoint::new(
         &format!("http://127.0.0.1:{port}/"),
         Authentication::Basic("opencode".into(), secret),
         true,
     )?;
-    let deadline = Instant::now() + STARTUP;
     loop {
         if child.exited() {
-            return Err(DomainError::new(
-                ErrorCode::ProviderUnavailable,
-                "OpenCode server exited during startup",
-            ));
+            return Err(ended());
         }
         if let Ok(Ok(providers)) = tokio::time::timeout(
             Duration::from_secs(5),
@@ -206,6 +240,10 @@ async fn run(
         )
         .await
         {
+            // The answer counts only while the child that has the port lives.
+            if child.exited() {
+                return Err(ended());
+            }
             return Ok(ManagedServer {
                 child,
                 endpoint,
@@ -214,10 +252,7 @@ async fn run(
         }
         if Instant::now() >= deadline {
             child.shutdown().await;
-            return Err(DomainError::new(
-                ErrorCode::Timeout,
-                "OpenCode server did not become ready",
-            ));
+            return Err(not_ready());
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
@@ -373,5 +408,23 @@ impl Agent for ServerAgent {
             self.child.shutdown().await;
             Ok(id)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_server_on_this_computer_is_believed() {
+        let port = super::announced_port;
+        assert_eq!(port("{\"url\":\"http://127.0.0.1:50372\"}\n"), Some(50372));
+        for other in [
+            "",
+            "ready",
+            "{\"url\":\"http://127.0.0.1:0\"}",
+            "{\"url\":\"http://10.0.0.2:50372\"}",
+            "{\"url\":\"http://127.0.0.1:50372@example.com\"}",
+        ] {
+            assert_eq!(port(other), None, "{other}");
+        }
     }
 }

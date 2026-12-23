@@ -137,6 +137,10 @@ impl Client {
     pub(super) fn session(&self) -> Option<&str> {
         self.id.as_deref()
     }
+    /// There is still a conversation to go on with.
+    pub(super) fn is_open(&self) -> bool {
+        self.id.is_some()
+    }
     /// Ends the use of the conversation; the caller removes it.
     pub(super) fn leave(&mut self) -> Option<String> {
         self.closing = true;

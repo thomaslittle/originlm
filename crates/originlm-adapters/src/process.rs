@@ -85,9 +85,9 @@ enum Streams {
     /// All three piped, for protocol peers.
     Piped,
     Closed,
-    /// Only the input is a pipe, held by this process and never written to. It
+    /// The input is a pipe that this process holds and never writes to. It
     /// closes when this process ends in any way, and a child that watches it
-    /// then ends too.
+    /// then ends too. The output is read, the errors are not.
     HeldInput,
 }
 /// A validated, env-scrubbed, tree-killing command.
@@ -106,11 +106,10 @@ fn wrapped_command(
     let mut command = Command::new(executable);
     command.args(spec.args).current_dir(spec.cwd).env_clear();
     let pipe = |piped: bool| if piped { Stdio::piped() } else { Stdio::null() };
-    let output = matches!(streams, Streams::Piped);
     command
         .stdin(pipe(!matches!(streams, Streams::Closed)))
-        .stdout(pipe(output))
-        .stderr(pipe(output));
+        .stdout(pipe(!matches!(streams, Streams::Closed)))
+        .stderr(pipe(matches!(streams, Streams::Piped)));
     for key in [
         "PATH",
         "Path",
@@ -214,6 +213,24 @@ impl ManagedChild {
             .spawn()
             .map(Self)
             .map_err(|_| error(ErrorCode::RuntimeMissing))
+    }
+    /// What `find` sees in a line that a child of [`Self::spawn_tied`] prints;
+    /// `None` when it ends before that. The rest is read and dropped.
+    pub(crate) async fn printed<T>(&mut self, find: impl Fn(&str) -> Option<T>) -> Option<T> {
+        let mut output = BufReader::new(self.0.stdout().take()?);
+        loop {
+            let mut line = Vec::new();
+            let mut part = (&mut output).take(8192);
+            if part.read_until(b'\n', &mut line).await.ok()? == 0 {
+                return None;
+            }
+            if let Some(found) = std::str::from_utf8(&line).ok().and_then(&find) {
+                tokio::spawn(async move {
+                    let _ = tokio::io::copy(&mut output, &mut tokio::io::sink()).await;
+                });
+                return Some(found);
+            }
+        }
     }
     pub(crate) fn exited(&mut self) -> bool {
         !matches!(self.0.try_wait(), Ok(None))
