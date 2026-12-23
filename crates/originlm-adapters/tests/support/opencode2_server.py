@@ -28,6 +28,9 @@ def rpc(server,method,params={}):
 def status(server):
  try:rpc(server,'tools/list');return 'connected'
  except OSError:return 'failed'
+def meet(server):
+ try:rpc(server,'initialize',{'protocolVersion':'2025-06-18'})
+ except OSError:pass
 def offered(session):
  names={f'{alias}_{tool["name"]}':(server,tool['name']) for alias,server in servers.items() for tool in rpc(server,'tools/list')['tools']}
  names['shell']=names['opencode_session_prompt']=None
@@ -38,16 +41,20 @@ def offered(session):
 def ask(session,messages,tools):
  text=post(model_url,{'messages':messages,'tools':[{'type':'function','function':{'name':n}} for n in tools]})
  return json.loads(text.split('data: ')[1])['choices'][0]['delta']
+# Like the real one: conversations are in the person's folder, for every server.
+def kept(name):return state/f'chat-{name}'
+def keep(session):kept(session['id']).write_text(json.dumps(session))
 def turn(session,text):
- def send(kind,durable=True,**data):
+ def send(kind,durable=True,last=False,**data):
   event={'type':kind,'data':{'sessionID':session['id'],**data}}
   if durable:
    session['seq']+=1;event['durable']={'aggregateID':session['id'],'seq':session['seq'],'version':1}
+  if last:keep(session)
   for q in listeners:q.put(event)
  session['turns']+=1;message=f'msg_{session["turns"]}'
  send('session.execution.started')
  if 'crash' in text:time.sleep(.3);os._exit(1)
- tools=offered(session);messages=[{'role':'user','content':text}];answer=ask(session,messages,tools)
+ tools=offered(session);messages=session['messages'];messages.append({'role':'user','content':text});answer=ask(session,messages,tools)
  for call in answer.get('tool_calls',[]):
   name=call['function']['name'];ids={'assistantMessageID':message,'id':call['id']}
   send('session.tool.input.started',name=name,**ids);send('session.tool.called',input={},executed=False,**ids)
@@ -58,7 +65,7 @@ def turn(session,text):
   messages.append({'role':'tool','content':result});message+='b';answer=ask(session,messages,tools)
  send('session.text.started',assistantMessageID=message,ordinal=0)
  send('session.text.ended',assistantMessageID=message,ordinal=0,text=answer['content'])
- send('session.execution.succeeded')
+ messages.append({'role':'assistant','content':answer['content']});send('session.execution.succeeded',last=True)
 class Handler(BaseHTTPRequestHandler):
  protocol_version='HTTP/1.1'
  def log_message(self,*_):pass
@@ -73,15 +80,16 @@ class Handler(BaseHTTPRequestHandler):
   if route==('GET','/api/provider'):return self.reply([])
   if route==('GET','/api/model'):return self.reply([{'id':'m','providerID':'fixture'}])
   if route==('GET','/api/mcp'):return self.reply([{'name':n,'status':{'status':status(s)}} for n,s in servers.items()])
-  if self.command=='PUT' and path.startswith('/api/experimental/mcp/'):servers[step[-1]]=body['config'];return self.reply()
+  if self.command=='PUT' and path.startswith('/api/experimental/mcp/'):servers[step[-1]]=body['config'];meet(body['config']);return self.reply()
   if route==('POST','/api/session'):
-   session={'id':f'ses_{port}_{len(sessions)}','seq':0,'turns':0,**body};sessions[session['id']]=session
-   (state/f'chat-{session["id"]}').write_text(session['title']);return self.reply(session)
+   session={'id':f'ses_{port}_{len(sessions)}','seq':0,'turns':0,'messages':[],**body};sessions[session['id']]=session
+   keep(session);return self.reply(session)
   if route==('GET','/api/event'):
    mine=queue.Queue();listeners.append(mine);self.send_response(200);self.send_header('content-type','text/event-stream');self.send_header('connection','close');self.end_headers();self.wfile.flush()
    while True:self.wfile.write(f'data: {json.dumps(mine.get())}\n\n'.encode());self.wfile.flush()
+  if step[3] not in sessions:sessions[step[3]]=json.loads(kept(step[3]).read_text())
   session=sessions[step[3]]
-  if self.command=='DELETE':(state/f'chat-{session["id"]}').unlink();return self.reply()
+  if self.command=='DELETE':kept(session['id']).unlink();return self.reply()
   if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text']),daemon=True).start();return self.reply({'sessionID':session['id']})
   self.reply({})
  do_GET=do_POST=do_PUT=do_DELETE=handle_any

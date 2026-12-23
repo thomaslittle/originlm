@@ -224,6 +224,12 @@ async fn run(
 }
 
 impl ManagedServer {
+    pub(super) fn exited(&mut self) -> bool {
+        self.child.exited()
+    }
+    pub(super) async fn shutdown(&mut self) {
+        self.child.shutdown().await;
+    }
     /// The outcome of opening a session here: the server ends with the
     /// session, or at once when there is none.
     pub(super) async fn own(mut self, opened: Result<Box<dyn Agent>>) -> Result<Box<dyn Agent>> {

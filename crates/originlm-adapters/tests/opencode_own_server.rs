@@ -31,7 +31,11 @@ const PASSWORD: &str = "fixture-password-for-tests";
 #[derive(Clone, Default)]
 struct Seen {
     offered: Arc<Mutex<Vec<(String, Vec<String>)>>>,
+    /// Everything said in the chat, as the model got it at that mark.
+    said: Arc<Mutex<Vec<(String, String)>>>,
     ran: Arc<Mutex<Vec<String>>>,
+    /// How often an OpenCode server came to a tool server for the first time.
+    met: Arc<Mutex<usize>>,
 }
 
 fn token(app: &str) -> String {
@@ -72,6 +76,8 @@ async fn model_answer(State(seen): State<Seen>, Json(request): Json<Value>) -> R
         delta["content"] = json!(format!("the tool said: {}", text(last)));
     } else if let Some(mark) = word("mark:") {
         let tools = request["tools"].as_array().cloned().unwrap_or_default();
+        let said = messages.iter().map(text).collect::<Vec<_>>().join("\n");
+        seen.said.lock().unwrap().push((mark.clone(), said));
         seen.offered.lock().unwrap().push((
             mark,
             tools
@@ -111,6 +117,7 @@ async fn tools(
     }
     let result = match request["method"].as_str().unwrap() {
         "initialize" => {
+            *seen.met.lock().unwrap() += 1;
             json!({"protocolVersion":request["params"]["protocolVersion"],"capabilities":{"tools":{}},"serverInfo":{"name":app,"version":"1"}})
         }
         "tools/list" => json!({"tools":[
@@ -278,6 +285,15 @@ impl World {
     }
 
     async fn open(&self, app: Option<&str>, native_tools: bool) -> Result<Box<dyn Agent>> {
+        self.open_idle(app, native_tools, Duration::from_secs(300))
+            .await
+    }
+    async fn open_idle(
+        &self,
+        app: Option<&str>,
+        native_tools: bool,
+        idle: Duration,
+    ) -> Result<Box<dyn Agent>> {
         let servers: Vec<HostMcpServer> = app
             .into_iter()
             .map(|app| HostMcpServer {
@@ -287,7 +303,7 @@ impl World {
                 allowed_tools: vec!["look".into()],
             })
             .collect();
-        v2_service::open_session(
+        v2_service::open_session_idle(
             &self.executable,
             Some(&Self::scope(self.root.path())),
             Model {
@@ -305,6 +321,7 @@ impl World {
             Self::folder(self.root.path()),
             &servers,
             native_tools,
+            idle,
         )
         .await
     }
@@ -317,6 +334,34 @@ impl World {
             .unwrap_or_else(|| panic!("the model never saw {mark}"));
         tools.clone()
     }
+}
+
+/// The server of an idle chat stops; the next message goes on with everything
+/// that was said, on a new server with the same tools and rules.
+async fn an_idle_chat_goes_on_with_its_conversation(world: &World) {
+    let idle = Duration::from_millis(300);
+    let chat = Chat::new(world.open_idle(Some("one"), false, idle).await.unwrap());
+    chat.say("mark:before the word is PLUM call:originlm_one_look")
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for (port, _) in own_servers(world) {
+        ends(port).await;
+    }
+    let met = *world.seen.met.lock().unwrap();
+    chat.say("mark:after call:originlm_one_look").await;
+    assert!(
+        *world.seen.met.lock().unwrap() > met,
+        "a new server must have come to the app's tools"
+    );
+    let said = world.seen.said.lock().unwrap().clone();
+    let (_, said) = said.iter().find(|(mark, _)| mark == "after").unwrap();
+    assert!(said.contains("PLUM"), "{said}");
+    assert!(said.contains("answer of one/look"), "{said}");
+    assert_eq!(world.offered("after"), ["originlm_one_look"]);
+    assert_eq!(*world.seen.ran.lock().unwrap(), ["one/look", "one/look"]);
+    let events = chat.say("mark:shell call:shell").await;
+    assert!(events.contains("No tool named"), "{events}");
+    chat.close().await;
 }
 
 /// One open chat of the runtime.
@@ -464,6 +509,54 @@ fn python() -> PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_server_stopped_goes_on() {
+    let world = World::new(python()).await;
+    an_idle_chat_goes_on_with_its_conversation(&world).await;
+    let servers = own_servers(&world);
+    assert_eq!(servers.len(), 2, "{servers:?}");
+    for (port, _) in servers {
+        ends(port).await;
+    }
+    assert!(chats(&World::scope(world.root.path()).state_home).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_chat_that_is_closed_leaves_the_list() {
+    let world = World::new(python()).await;
+    let state = World::scope(world.root.path()).state_home;
+    let idle = Duration::from_millis(100);
+    let mut agent = world.open_idle(Some("one"), false, idle).await.unwrap();
+    ends(own_servers(&world)[0].0).await;
+    assert_eq!(chats(&state).len(), 1);
+    agent.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !chats(&state).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the chat must leave the person's list");
+    for (port, _) in own_servers(&world) {
+        ends(port).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_with_native_tools_keeps_its_server() {
+    let world = World::new(python()).await;
+    let idle = Duration::from_millis(100);
+    let agent = world.open_idle(Some("one"), true, idle).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let port = own_servers(&world)[0].0;
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+    );
+    drop(agent);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn native_tools_beside_app_tools_cannot_act_through_another_chat() {
     let world = World::new(python()).await;
     let chat = Chat::new(world.open(Some("one"), true).await.unwrap());
@@ -547,6 +640,16 @@ fn own_servers(world: &World) -> Vec<(u16, String)> {
         .collect()
 }
 
+/// The chats in the person's list.
+fn chats(state: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(state)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("chat-"))
+        .map(|entry| entry.path())
+        .collect()
+}
+
 async fn ends(port: u16) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -591,11 +694,11 @@ async fn the_server_of_a_chat_ends_with_it_and_shows_no_secret() {
             format!("--port={port}")
         ]
     );
-    let titles: Vec<String> = std::fs::read_dir(&state)
-        .unwrap()
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("chat-"))
-        .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+    let titles: Vec<Value> = chats(&state)
+        .iter()
+        .map(|path| {
+            serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["title"].clone()
+        })
         .collect();
     assert_eq!(titles, ["one: OriginLM chat"]);
     drop(agent);
@@ -619,4 +722,8 @@ async fn the_tools_of_an_app_stay_in_its_own_chat_with_the_real_program() {
     let executable = std::env::var_os("LAI_LIVE_OPENCODE2").expect("LAI_LIVE_OPENCODE2");
     let world = World::new(executable.into()).await;
     tools_stay_in_their_chat(&world).await;
+    world.seen.ran.lock().unwrap().clear();
+    world.seen.offered.lock().unwrap().clear();
+    world.seen.said.lock().unwrap().clear();
+    an_idle_chat_goes_on_with_its_conversation(&world).await;
 }

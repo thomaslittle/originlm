@@ -45,7 +45,7 @@ pub async fn open(
 ) -> Result<Box<dyn Agent>> {
     let title = "OriginLM text session";
     let tools = BTreeMap::new();
-    open_with_tools(
+    let client = open_with_tools(
         endpoint,
         model,
         provider,
@@ -54,7 +54,8 @@ pub async fn open(
         title,
         tools,
     )
-    .await
+    .await?;
+    Ok(Box::new(client))
 }
 /// Like [`open`], for a session with an app's own tools. `title` is what the
 /// person sees in OpenCode's list. `app_tools` maps the name OpenCode gives a
@@ -67,7 +68,7 @@ pub(super) async fn open_with_tools(
     directory: String,
     title: &str,
     app_tools: BTreeMap<String, String>,
-) -> Result<Box<dyn Agent>> {
+) -> Result<Client> {
     let selected = json!({"providerID":provider,"id":model.native_id});
     let response = endpoint.json("api/session", Some(json!({"title":title, "location":{"directory":directory}, "model":selected, "permissions":permissions}))).await?;
     let session = &response["data"];
@@ -91,7 +92,7 @@ pub(super) async fn open_with_tools(
         .as_array()
         .is_some_and(|rules| rules.iter().any(|rule| rule["effect"] == "allow"));
     let every_tool = permissions[0]["effect"] == "allow";
-    Ok(Box::new(Client {
+    Ok(Client {
         tools_allowed,
         every_tool,
         app_tools,
@@ -103,9 +104,9 @@ pub(super) async fn open_with_tools(
         closing: false,
         seen_messages: BTreeSet::new(),
         last_durable_sequence: None,
-    }))
+    })
 }
-struct Client {
+pub(super) struct Client {
     tools_allowed: bool,
     /// OpenCode's own tools are allowed too (`native_policy`).
     every_tool: bool,
@@ -126,6 +127,15 @@ struct Block {
     started: bool,
 }
 impl Client {
+    /// Goes on with the same conversation on another server.
+    pub(super) fn move_to(&mut self, endpoint: Endpoint) {
+        self.endpoint = endpoint;
+    }
+    /// Ends the use of the conversation; the caller removes it.
+    pub(super) fn leave(&mut self) -> Option<String> {
+        self.closing = true;
+        self.id.take()
+    }
     async fn interrupt(&self, id: &str) {
         let _ = tokio::time::timeout(
             Duration::from_secs(2),

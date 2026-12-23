@@ -7,6 +7,7 @@
 //! service itself. Text execution reuses the same owner-only service through
 //! the v2 session/prompt/event API.
 
+use super::tool_chat::{Origin, ToolChat};
 use crate::{
     http::{Authentication, Endpoint},
     process::LaunchSpec,
@@ -353,7 +354,11 @@ fn app_tools(servers: &[HostMcpServer]) -> Result<BTreeMap<String, String>> {
 
 /// Add the app's tool servers to a server that only this session uses, and
 /// wait until OpenCode has reached each of them.
-async fn attach_mcp(endpoint: &Endpoint, directory: &str, servers: &[HostMcpServer]) -> Result<()> {
+pub(super) async fn attach_mcp(
+    endpoint: &Endpoint,
+    directory: &str,
+    servers: &[HostMcpServer],
+) -> Result<()> {
     let here = [("location[directory]", directory)];
     let mut waiting = Vec::new();
     for server in servers {
@@ -396,7 +401,11 @@ async fn attach_mcp(endpoint: &Endpoint, directory: &str, servers: &[HostMcpServ
 }
 
 /// A server that has just started answers before it has loaded its models.
-async fn wait_for_model(endpoint: &Endpoint, provider: &str, model: &Model) -> Result<()> {
+pub(super) async fn wait_for_model(
+    endpoint: &Endpoint,
+    provider: &str,
+    model: &Model,
+) -> Result<()> {
     for _ in 0..READY_READS {
         let models = read_models(endpoint).await?;
         if models["data"].as_array().is_some_and(|all| {
@@ -418,11 +427,15 @@ async fn wait_for_model(endpoint: &Endpoint, provider: &str, model: &Model) -> R
 /// `mcp.use` in the person's own configuration comes after this one and wins.
 const ONLY_APP_TOOL_SERVERS: &str = r#"{"policies":[{"action":"mcp.use","resource":"*","effect":"deny"},{"action":"mcp.use","resource":"originlm_*","effect":"allow"}]}"#;
 
+/// How long the server of a chat stays without a message.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+
 /// OpenCode 2 offers a tool server to every session in the same folder of one
 /// server process, those of other apps and of the person included. So a session
 /// with an app's tools gets a server of its own. It uses the person's OpenCode
 /// folders, because only there does OpenCode find their sign-in, and the
 /// chat is therefore in their list, named after the app.
+#[allow(clippy::too_many_arguments)]
 async fn open_on_own_server(
     executable: &Path,
     scope: Option<&ProfileScope>,
@@ -431,6 +444,7 @@ async fn open_on_own_server(
     directory: String,
     servers: &[HostMcpServer],
     allow_native_tools: bool,
+    idle: Option<Duration>,
 ) -> Result<Box<dyn Agent>> {
     let permissions = session_permissions(servers, allow_native_tools)?;
     let app_tools = app_tools(servers)?;
@@ -443,25 +457,39 @@ async fn open_on_own_server(
             ONLY_APP_TOOL_SERVERS.into(),
         );
     }
-    let server =
-        super::server::start_for_session(executable, Path::new(&directory), environment).await?;
-    let endpoint = server.endpoint.clone();
-    let opened = async {
-        attach_mcp(&endpoint, &directory, servers).await?;
-        wait_for_model(&endpoint, &provider, &model).await?;
-        super::client_v2::open_with_tools(
-            endpoint.clone(),
-            model,
-            provider,
-            permissions,
-            directory,
-            &title,
-            app_tools,
-        )
-        .await
-    }
+    let origin = Origin {
+        executable: executable.into(),
+        environment,
+        directory: directory.clone(),
+        provider: provider.clone(),
+        model: model.clone(),
+        servers: servers.to_vec(),
+    };
+    let mut server = origin.start().await?;
+    let opened = super::client_v2::open_with_tools(
+        server.endpoint.clone(),
+        model,
+        provider,
+        permissions,
+        directory,
+        &title,
+        app_tools,
+    )
     .await;
-    server.own(opened).await
+    match opened {
+        // With OpenCode's own tools an agent or a program may still be at work
+        // there after the answer, so that server stays.
+        Ok(client) => Ok(Box::new(ToolChat::new(
+            origin,
+            client,
+            server,
+            idle.filter(|_| !allow_native_tools),
+        ))),
+        Err(error) => {
+            server.shutdown().await;
+            Err(error)
+        }
+    }
 }
 
 /// Open a session on the installed OpenCode 2 service. Starts the owner's own
@@ -477,6 +505,32 @@ pub async fn open_session(
     host_mcp_servers: &[HostMcpServer],
     allow_native_tools: bool,
 ) -> Result<Box<dyn Agent>> {
+    open_session_idle(
+        executable,
+        scope,
+        model,
+        provider,
+        workspace,
+        host_mcp_servers,
+        allow_native_tools,
+        IDLE,
+    )
+    .await
+}
+
+/// [`open_session`] with another idle time, for tests.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub async fn open_session_idle(
+    executable: &Path,
+    scope: Option<&ProfileScope>,
+    model: Model,
+    provider: String,
+    workspace: PathBuf,
+    host_mcp_servers: &[HostMcpServer],
+    allow_native_tools: bool,
+    idle: Duration,
+) -> Result<Box<dyn Agent>> {
     let directory = workspace
         .to_str()
         .filter(|_| workspace.is_absolute())
@@ -491,6 +545,7 @@ pub async fn open_session(
             directory,
             host_mcp_servers,
             allow_native_tools,
+            Some(idle),
         )
         .await;
     }
