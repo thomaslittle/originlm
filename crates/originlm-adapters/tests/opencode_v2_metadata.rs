@@ -1,6 +1,6 @@
 //! OpenCode 2 metadata fixtures; no installed client or credential is used.
 use axum::{Json, Router, extract::State, routing::get};
-use originlm_adapters::opencode::v2_service;
+use originlm_adapters::opencode::{self, OwnTools, v2_service};
 use originlm_contracts::{AuthState, ErrorCode, HostMcpServer, Model, Observation};
 use originlm_discovery::ProfileScope;
 use serde_json::{Value, json};
@@ -307,6 +307,33 @@ async fn the_refusal_names_what_an_older_helper_left_and_leaves_it_there() {
     assert!(!error.message.contains("their_own"));
     assert!(!error.message.contains("originlm_other"));
     assert_eq!(*requests.lock().unwrap(), ["GET /api/mcp"]);
+}
+
+#[tokio::test]
+async fn permission_to_write_in_the_workspace_does_not_open_every_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, requests) = service_with(&[]).await;
+    write_descriptor(dir.path(), &url);
+    let error = opencode::open_session(
+        &dir.path().join("no-such-opencode"),
+        Some(&scope(dir.path())),
+        model(),
+        "opencode".into(),
+        dir.path().to_owned(),
+        false,
+        None,
+        &[],
+        OwnTools::WorkspaceWrite,
+    )
+    .await
+    .err()
+    .expect("workspace_write must be refused");
+    assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
+    assert_eq!(
+        error.message,
+        "OpenCode cannot be limited to changing files in this folder yet"
+    );
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

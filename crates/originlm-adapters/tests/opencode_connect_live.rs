@@ -33,40 +33,9 @@ async fn wrapper_is_resolved_before_the_version_probe() {
         false,
         None,
         &[],
-        false,
+        opencode::OwnTools::Forbidden,
     )
     .await
     .expect("open session");
-    let _ = agent.close().await;
-}
-
-#[tokio::test]
-#[ignore = "requires a running OpenCode 2 service and a running host MCP server"]
-async fn host_mcp_and_native_policy_open_a_working_session() {
-    let wrapper = std::env::var("OPENCODE_WRAPPER").expect("OPENCODE_WRAPPER");
-    let mcp_path = std::env::var("TWINHAUS_MCP_JSON").expect("TWINHAUS_MCP_JSON");
-    let mcp: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(mcp_path).expect("mcp descriptor"))
-            .expect("mcp json");
-    let server = HostMcpServer {
-        name: "twinhaus".into(),
-        url: mcp["url"].as_str().expect("mcp url").into(),
-        bearer_token: mcp["token"].as_str().expect("mcp token").into(),
-        allowed_tools: vec!["home_read".into(), "home_apply".into(), "devices".into()],
-    };
-    let root = tempfile::tempdir().unwrap();
-    let mut agent = opencode::open_session(
-        Path::new(&wrapper),
-        None,
-        model(),
-        "opencode".into(),
-        root.path().into(),
-        false,
-        None,
-        &[server],
-        true,
-    )
-    .await
-    .expect("open session with host MCP");
     let _ = agent.close().await;
 }

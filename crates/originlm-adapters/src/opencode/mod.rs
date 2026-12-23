@@ -64,7 +64,18 @@ fn invalid() -> DomainError {
     )
 }
 
-/// Open a text-only session on the installed OpenCode client. 2.x uses the
+/// What a session may do with OpenCode's own tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnTools {
+    Forbidden,
+    /// Change files in the workspace and nothing else. OpenCode cannot be held
+    /// to that yet, so such a session is refused and not given everything.
+    WorkspaceWrite,
+    /// The separately granted `native_policy`: every tool OpenCode has.
+    Everything,
+}
+
+/// Open a session on the installed OpenCode client. 2.x uses the
 /// owner's local service API; 1.x keeps the kit-owned legacy server.
 #[allow(clippy::too_many_arguments)]
 pub async fn open_session(
@@ -76,8 +87,15 @@ pub async fn open_session(
     persistent: bool,
     resume: Option<String>,
     host_mcp_servers: &[HostMcpServer],
-    allow_native_tools: bool,
+    own_tools: OwnTools,
 ) -> Result<Box<dyn Agent>> {
+    if own_tools == OwnTools::WorkspaceWrite {
+        return Err(DomainError::new(
+            ErrorCode::CapabilityUnsupported,
+            "OpenCode cannot be limited to changing files in this folder yet",
+        ));
+    }
+    let allow_native_tools = own_tools == OwnTools::Everything;
     // The discovered command can be an npm/PowerShell shim. Execution must use
     // the native binary for the version probe and the session transport; the
     // bounded process layer refuses wrappers by design.
