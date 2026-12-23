@@ -15,6 +15,10 @@ state=Path(os.environ['XDG_STATE_HOME'])
 login='Basic '+base64.b64encode(('opencode:'+os.environ['OPENCODE_SERVER_PASSWORD']).encode()).decode()
 config=json.loads((Path(os.environ['XDG_CONFIG_HOME'])/'opencode/opencode.json').read_text())
 model_url=config['providers']['fixture']['settings']['baseURL']+'/chat/completions'
+policies=json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT','{}')).get('policies',[])
+for name in config.get('mcp',{}).get('servers',{}):
+ rules=[r for r in policies if r['action']=='mcp.use' and fnmatch.fnmatchcase(name,r['resource'])]
+ if not rules or rules[-1]['effect']=='allow':(state/f'started-{port}-{name}').write_text('')
 web=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 servers,sessions,listeners={},{},[]
 def post(url,body,headers={}):

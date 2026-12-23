@@ -182,7 +182,8 @@ impl World {
             folder.join("serve"),
         )
         .unwrap();
-        let config = json!({"providers":{"fixture":{
+        // The real program must not update itself in a test.
+        let config = json!({"update":"disable","providers":{"fixture":{
             "name":"Fixture","package":"@ai-sdk/openai-compatible",
             "settings":{"baseURL":format!("{url}/v1"),"apiKey":"none"},
             "models":{"m":{"name":"M","limit":{"context":100000,"output":1000}}}
@@ -502,6 +503,30 @@ async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
     for (port, _) in servers {
         ends(port).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_persons_tool_servers_are_started_only_for_a_chat_that_may_use_them() {
+    let world = World::new(python()).await;
+    let scope = World::scope(world.root.path());
+    let path = scope.config_home.join("opencode/opencode.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    config["mcp"] = json!({"servers":{"theirs":{"type":"local","command":["never-run"]}}});
+    std::fs::write(&path, config.to_string()).unwrap();
+    let started = || {
+        std::fs::read_dir(&scope.state_home)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("started-"))
+            .count()
+    };
+    let agent = world.open(Some("one"), false).await.unwrap();
+    assert_eq!(started(), 0);
+    drop(agent);
+    let agent = world.open(Some("one"), true).await.unwrap();
+    assert_eq!(started(), 1);
+    drop(agent);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), config.to_string());
 }
 
 /// The ports and command lines of the servers started for chats.

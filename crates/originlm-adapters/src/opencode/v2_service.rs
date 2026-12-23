@@ -413,6 +413,11 @@ async fn wait_for_model(endpoint: &Endpoint, provider: &str, model: &Model) -> R
     ))
 }
 
+/// Configuration for a server of our own, on top of the person's: do not start
+/// the tool servers they set up, which this chat may not use. A rule for
+/// `mcp.use` in the person's own configuration comes after this one and wins.
+const ONLY_APP_TOOL_SERVERS: &str = r#"{"policies":[{"action":"mcp.use","resource":"*","effect":"deny"},{"action":"mcp.use","resource":"originlm_*","effect":"allow"}]}"#;
+
 /// OpenCode 2 offers a tool server to every session in the same folder of one
 /// server process, those of other apps and of the person included. So a session
 /// with an app's tools gets a server of its own. It uses the person's OpenCode
@@ -425,17 +430,21 @@ async fn open_on_own_server(
     provider: String,
     directory: String,
     servers: &[HostMcpServer],
-    permissions: Value,
+    allow_native_tools: bool,
 ) -> Result<Box<dyn Agent>> {
+    let permissions = session_permissions(servers, allow_native_tools)?;
     let app_tools = app_tools(servers)?;
     let names: Vec<&str> = servers.iter().map(|server| server.name.as_str()).collect();
     let title = format!("{}: OriginLM chat", names.join(", "));
-    let server = super::server::start_for_session(
-        executable,
-        Path::new(&directory),
-        service_environment(scope),
-    )
-    .await?;
+    let mut environment = service_environment(scope);
+    if !allow_native_tools {
+        environment.insert(
+            "OPENCODE_CONFIG_CONTENT".into(),
+            ONLY_APP_TOOL_SERVERS.into(),
+        );
+    }
+    let server =
+        super::server::start_for_session(executable, Path::new(&directory), environment).await?;
     let endpoint = server.endpoint.clone();
     let opened = async {
         attach_mcp(&endpoint, &directory, servers).await?;
@@ -473,7 +482,6 @@ pub async fn open_session(
         .filter(|_| workspace.is_absolute())
         .ok_or_else(|| denied("OpenCode workspace is invalid"))?
         .to_owned();
-    let permissions = session_permissions(host_mcp_servers, allow_native_tools)?;
     if !host_mcp_servers.is_empty() {
         return open_on_own_server(
             executable,
@@ -482,10 +490,11 @@ pub async fn open_session(
             provider,
             directory,
             host_mcp_servers,
-            permissions,
+            allow_native_tools,
         )
         .await;
     }
+    let permissions = session_permissions(&[], allow_native_tools)?;
     let (url, password) = match service(scope) {
         Ok(value) => value,
         Err(_) => {
