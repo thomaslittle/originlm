@@ -35,7 +35,7 @@ See [CLI usage & built-in MCP server](docs/integration/mcp-server.md).
 
 ## What it does
 
-- **Passive discovery.** Finds installed AI clients and profiles (Codex, Claude Code, Grok, Gemini CLI, Antigravity, OpenCode, Muse Code, Kiro, Pi, Cursor, GitHub Copilot, Ollama, LM Studio, and API routes you configure) from metadata only. No scanning at import time, no secrets read, no network calls.
+- **Passive discovery.** Finds installed AI clients and profiles (Codex, Claude Code, Grok, Gemini CLI, OpenCode, Muse Code, Kiro, Pi, Cursor, GitHub Copilot, Ollama, LM Studio, and API routes you configure) from metadata only. No scanning at import time, no secrets read, no network calls.
 - **Evidence-backed inventory.** Provider, installation, profile, account, connection, route, model, billing, and quota-pool identities stay distinct, with field-level evidence. *Unknown* and *unsupported* are different states, and unknowns are never filled in with guesses.
 - **Selection.** Route-aware, framework-neutral selection logic that keeps each provider's native model IDs and option descriptors. There are no hard-coded universal "Low/Medium/High" controls.
 - **Granted sessions.** Streaming text sessions, approvals, cancellation, image input, host MCP tools, resumable sessions, and scoped result artifacts, only after a host grants them explicitly.
@@ -83,7 +83,7 @@ Plan usage for every AI provider detected on this machine. It shows percent
 used and left per 5-hour, weekly and model window, reset times, plan, and
 whether each reading is live or cached. Usage is read from every provider
 that has a usage source: Claude Code, Codex, Cursor, OpenCode, Muse, Grok,
-Antigravity, Gemini CLI, GitHub Copilot and Pi. Every other detected provider
+Gemini CLI, GitHub Copilot and Pi. Every other detected provider
 is listed with the reason it has no reading:
 
 ```sh

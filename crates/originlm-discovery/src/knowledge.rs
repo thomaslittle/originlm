@@ -308,22 +308,7 @@ pub fn profile_roots(provider_id: &str, env: &ScanEnvironment) -> Vec<PathBuf> {
         "gemini_cli" => overridden(env, &["GEMINI_CLI_HOME"], || {
             vec![join_relative(&env.home, ".gemini")]
         }),
-        "antigravity" => {
-            let gemini = env
-                .overrides
-                .get("GEMINI_CLI_HOME")
-                .cloned()
-                .unwrap_or_else(|| join_relative(&env.home, ".gemini"));
-            let mut roots = vec![
-                join_relative(&env.home, ".gemini/antigravity"),
-                join_relative(&env.home, ".gemini/antigravity-ide"),
-                join_relative(&gemini, "antigravity-cli"),
-                join_relative(&gemini, "antigravity-acp"),
-            ];
-            roots.sort();
-            roots.dedup();
-            roots
-        }
+        // Antigravity's own folders hold its sign-in and are not opened.
         "grok" => overridden(env, &["GROK_HOME"], || {
             vec![join_relative(&env.home, ".grok")]
         }),

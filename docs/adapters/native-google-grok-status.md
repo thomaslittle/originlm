@@ -20,16 +20,7 @@ Gemini CLI uses its documented ACP mode and `GEMINI_CLI_HOME`. Browser authentic
 
 ## Antigravity
 
-Antigravity's ACP runtime is either the Antigravity CLI (`agy`, 1.5.0+, launched as `agy acp --gemini-dir <gemini home> --app-data-dir antigravity-acp` with no harness, as T3 Code runs it) or the older `agy_acp_server` plus its sibling `localharness_external`; the desktop IDE's `antigravity.cmd` launcher is intentionally rejected. Discovery finds `agy` on PATH, in the CLI's Windows installer directory `%LOCALAPPDATA%\agy\bin`, and in T3's managed runtime under `~/.t3/tools/antigravity-acp/<platform>/versions/<hash>`. The ACP server runs only in the private `~/.gemini/antigravity-acp` profile: pointed at the CLI's own directory with file storage forced, it rewrites the CLI's saved sign-in and removes it when that copy has expired. The launcher provides the packaged browser blocker, file-backed ACP storage and a profile-local temp directory. Interactive auth URLs are routed to the blocker rather than opened automatically. Windows live qualification on 2026-11-04: two managed profiles initialized, both reported authenticated with 13 native models (Gemini 4 Argon, Gemini 3.8 Flash families), and no Antigravity GUI process launched. On 2026-11-22 `agy` 1.5.14 initialized the same way in a fresh `antigravity-acp` profile.
-
-ACP does not report quota; `olm usage` reads it from Code Assist `retrieveUserQuotaSummary` (daily host first, then production; `fetchAvailableModels` only for an account without a summary) with the login of the profile's own client, in memory for one request, never refreshed or written back:
-
-| Profile | Client | Where the login is read |
-| --- | --- | --- |
-| `~/.gemini/antigravity-cli` | `agy` CLI | `antigravity-oauth-token` in the profile (the CLI's file store), then the OS credential store under go-keyring service `gemini`, user `antigravity`: Windows Credential Manager target `gemini:antigravity`, macOS Keychain. The Linux Secret Service entry is not read (it needs the system D-Bus library) |
-| `~/.gemini/antigravity` | desktop IDE | `Antigravity/User/globalStorage/state.vscdb`, key `antigravityUnifiedStateSync.oauthToken`, under `%APPDATA%` (Windows), `~/Library/Application Support` (macOS) or `$XDG_CONFIG_HOME`, default `~/.config` (Linux) |
-
-These two profiles are usage-only (`ANTIGRAVITY_PROFILE_USAGE_ONLY`). Any other profile reports `ANTIGRAVITY_CREDENTIAL_NOT_FOUND`. An expired login is reported, not renewed: `ANTIGRAVITY_LOGIN_EXPIRED` for the CLI (open `agy`) and `ANTIGRAVITY_IDE_LOGIN_EXPIRED` for the IDE (open Antigravity; the IDE renews its hour-long token only while it runs). Nothing is read from T3 Code's profile directories.
+This version does not list or start Antigravity, and reads none of its sign-ins: not the `gemini:antigravity` credential-store entry, not the `agy` CLI's token file, not the IDE's state database, not T3 Code's folders, and it makes no call to Google with them. `agy` 1.5 and later keeps one Google sign-in for the whole machine unless it is told to use a file, so starting it would have used that sign-in. A registered Antigravity native profile answers "Antigravity comes with the next OriginLM version." The next version signs in to an account of its own, in its own folder.
 
 ## Safety and billing
 
