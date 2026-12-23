@@ -398,7 +398,14 @@ async fn scores_are_asked_for_only_after_the_yes() {
     let address = endpoint();
     let admin_file = directory.path().join("admin-token.json");
     let grants_file = directory.path().join("grants.json");
-    std::fs::write(&grants_file, r#"{"schemaVersion":1,"apps":[]}"#).unwrap();
+    let app_file = directory.path().join("app-token.json");
+    let grants = json!({"schemaVersion": 1, "apps": [{
+        "id": "app",
+        "tokenFile": app_file.to_str().unwrap(),
+        "allowPassiveDiscovery": true,
+        "connectionIds": ["personal"]
+    }]});
+    std::fs::write(&grants_file, grants.to_string()).unwrap();
     let (gate, seen) = outside_gate().await;
     let mut command = Command::new(env!("CARGO_BIN_EXE_originlm"));
     for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
