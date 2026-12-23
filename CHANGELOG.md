@@ -18,6 +18,7 @@
 - **Antigravity is not in this version.** OriginLM no longer reads any Antigravity sign-in on the computer (the `gemini:antigravity` credential-store entry, the `agy` token file, the IDE's state database, T3 Code's folders), no longer calls Google with one, and does not start `agy` or the Antigravity ACP server: `agy` 1.5+ uses one Google sign-in for the whole machine unless told otherwise. It comes back with an account signed in through OriginLM, in a folder of its own.
 - **OriginLM reads no saved login of another program any more**, and calls no provider with one. Claude Code's plan usage comes from Claude Code itself (`get_usage`, given 45 seconds where usage was asked for; slower than before). Gemini CLI, GitHub Copilot, Cursor and Pi do not report usage to other programs, and their rows say so.
 - fix(claude): a model list no longer waits for the plan usage. `connections.probe` answers once Claude Code has reported its models and has given usage 2 seconds; `olm usage`, the MCP server and hosts that asked for usage still wait for it.
+- fix(opencode): several copies of the program (npm, the desktop app) are one entry, the one the shell would start, instead of up to three of which some failed. A just-started OpenCode service that lists no models yet is asked again; if a signed-in service still lists none, the probe fails and says so.
 
 ## 0.1.0-alpha.29 - 2026-11-22
 
