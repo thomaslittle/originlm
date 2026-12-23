@@ -149,8 +149,9 @@ This clause is the app's. OriginLM's part is that hiding changes nothing for oth
 3. Read it as a phone.
 4. Search the bytes of all readers for the fixture's e-mail address, home folder and key.
 5. Choose with the generation of step 1 an entry that step 2 changed.
+6. Open a state folder written by alpha.31. Then let an alpha.31 helper run on the folder while the new version writes to it, and the other way round.
 
-**Must be seen.** 1 and 2: same `generation`, same `digest`, same bytes from all three; 2 is higher than 1. 3: same generation, `partial: true`, fewer entries. 4: nothing found. 5: refused, and the answer names the changed entry.
+**Must be seen.** 1 and 2: same `generation`, same `digest`, same bytes from all three; 2 is higher than 1. 3: same generation, `partial: true`, fewer entries. 4: nothing found. 5: refused, and the answer names the changed entry. 6: the old content is there; the store passes SQLite's own integrity check afterwards; a version that cannot go on refuses with words and changes nothing.
 
 **In the app.** The answer of its own MCP tool has the bytes its picker used.
 
@@ -183,10 +184,11 @@ This clause is the app's. OriginLM's part is that hiding changes nothing for oth
 5. Read the conversation, from OriginLM and from the app.
 6. Turn it on again. Send a message.
 7. Ask for a picture on the same route, which was never allowed.
+8. Start with the state folder of an older version in which `alpha-one` was used. Read the catalog. Send a message.
 
-**Must be seen.** 1: the fixture program was not started and the gate of test 06 saw nothing; `alpha-one` is listed as `not_checked`. 3: the turn ends as `stopped`, and what it had written is kept. 4: refused, naming `alpha-one` and `turns`; the fixture saw nothing. 5: all messages and answers, unchanged. 6: goes on with the whole conversation. 7: refused, naming `pictures`.
+**Must be seen.** 1: the fixture program was not started and the gate of test 06 saw nothing; `alpha-one` is listed as `not_checked`. 3: the turn ends as `stopped`, and what it had written is kept. 4: refused, naming `alpha-one` and `turns`; the fixture saw nothing. 5: all messages and answers, unchanged. 6: goes on with the whole conversation. 7: refused, naming `pictures`. 8: the models are listed with their old time; the message waits for one question, and the fixture saw nothing before the yes.
 
-**In the app.** One question the first time, none after "no", and the switch on the screen.
+**In the app.** The question stands where the models would be. One question the first time, none after "no", and the switch on the screen.
 
 **Expected today: fails.** There is no such consent, and taking rights away deletes OriginLM's copy (`originlm-runtime/src/engine.rs:753`). Cured by the consent change and the conversation change.
 
