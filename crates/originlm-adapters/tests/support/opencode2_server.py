@@ -89,7 +89,10 @@ class Handler(BaseHTTPRequestHandler):
   if not kept(step[3]).exists():return self.reply(raw={'_tag':'SessionNotFoundError','sessionID':step[3]},code=404)
   if step[3] not in sessions:sessions[step[3]]=json.loads(kept(step[3]).read_text())
   session=sessions[step[3]]
-  if self.command=='DELETE':kept(session['id']).unlink();return self.reply()
+  if self.command=='DELETE':
+   kept(session['id']).unlink()
+   if (state/'end-at-delete').exists():(state/'end-at-delete').unlink();os._exit(1)
+   return self.reply()
   if step[-1]=='message':
    assert self.path.endswith('?limit=200');return self.reply([{'id':m.get('id','msg_x'),'type':m['role'],'text':m['content']} for m in session['messages'] if m['role']!='tool'][::-1])
   if step[-1]=='shell':session['messages'].append({'role':'shell','content':body['command']});keep(session);return self.reply()

@@ -17,8 +17,8 @@ use std::{
 };
 use tokio::{sync::Mutex, task::JoinHandle};
 
-/// How long a server that no longer answers is given to end. A close as a whole
-/// may take 2 seconds.
+/// How long a server that no longer answers is given to end. The runtime gives a
+/// close 2 seconds; the start of another server is not part of it.
 const ENDING: Duration = Duration::from_millis(500);
 
 /// All that is needed to start the server of a chat again.
