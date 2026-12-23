@@ -7,7 +7,10 @@
 //! service itself. Text execution reuses the same owner-only service through
 //! the v2 session/prompt/event API.
 
-use super::tool_chat::{Origin, ToolChat};
+use super::{
+    chat_notes::{self, Note},
+    tool_chat::{Origin, ToolChat},
+};
 use crate::{
     http::{Authentication, Endpoint},
     process::LaunchSpec,
@@ -430,6 +433,22 @@ const ONLY_APP_TOOL_SERVERS: &str = r#"{"policies":[{"action":"mcp.use","resourc
 /// How long the server of a chat stays without a message.
 const IDLE: Duration = Duration::from_secs(5 * 60);
 
+/// How the chats with an app's tools are kept.
+#[doc(hidden)]
+pub struct ToolChats {
+    pub idle: Duration,
+    /// Where OriginLM notes the chats it makes; `None` notes nothing.
+    pub notes: Option<PathBuf>,
+}
+impl Default for ToolChats {
+    fn default() -> Self {
+        Self {
+            idle: IDLE,
+            notes: None,
+        }
+    }
+}
+
 /// OpenCode 2 offers a tool server to every session in the same folder of one
 /// server process, those of other apps and of the person included. So a session
 /// with an app's tools gets a server of its own. It uses the person's OpenCode
@@ -444,7 +463,7 @@ async fn open_on_own_server(
     directory: String,
     servers: &[HostMcpServer],
     allow_native_tools: bool,
-    idle: Option<Duration>,
+    chats: ToolChats,
 ) -> Result<Box<dyn Agent>> {
     let permissions = session_permissions(servers, allow_native_tools)?;
     let app_tools = app_tools(servers)?;
@@ -479,12 +498,21 @@ async fn open_on_own_server(
     match opened {
         // With OpenCode's own tools an agent or a program may still be at work
         // there after the answer, so that server stays.
-        Ok(client) => Ok(Box::new(ToolChat::new(
-            origin,
-            client,
-            server,
-            idle.filter(|_| !allow_native_tools),
-        ))),
+        Ok(client) => {
+            let note = chats.notes.as_deref().and_then(|directory| {
+                let place = chat_notes::place(&origin.environment);
+                Note::create(directory, place, client.session()?)
+            });
+            if let Some(directory) = chats.notes {
+                let place = chat_notes::place(&origin.environment);
+                let endpoint = server.endpoint.clone();
+                tokio::spawn(async move {
+                    chat_notes::remove_left(&directory, &place, &endpoint).await;
+                });
+            }
+            let idle = (!allow_native_tools).then_some(chats.idle);
+            Ok(Box::new(ToolChat::new(origin, client, server, idle, note)))
+        }
         Err(error) => {
             server.shutdown().await;
             Err(error)
@@ -505,7 +533,7 @@ pub async fn open_session(
     host_mcp_servers: &[HostMcpServer],
     allow_native_tools: bool,
 ) -> Result<Box<dyn Agent>> {
-    open_session_idle(
+    open_session_with(
         executable,
         scope,
         model,
@@ -513,15 +541,15 @@ pub async fn open_session(
         workspace,
         host_mcp_servers,
         allow_native_tools,
-        IDLE,
+        ToolChats::default(),
     )
     .await
 }
 
-/// [`open_session`] with another idle time, for tests.
+/// [`open_session`], with a say in how a chat with app tools is kept.
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub async fn open_session_idle(
+pub async fn open_session_with(
     executable: &Path,
     scope: Option<&ProfileScope>,
     model: Model,
@@ -529,7 +557,7 @@ pub async fn open_session_idle(
     workspace: PathBuf,
     host_mcp_servers: &[HostMcpServer],
     allow_native_tools: bool,
-    idle: Duration,
+    chats: ToolChats,
 ) -> Result<Box<dyn Agent>> {
     let directory = workspace
         .to_str()
@@ -545,7 +573,7 @@ pub async fn open_session_idle(
             directory,
             host_mcp_servers,
             allow_native_tools,
-            Some(idle),
+            chats,
         )
         .await;
     }

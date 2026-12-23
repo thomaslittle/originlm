@@ -44,7 +44,7 @@ def ask(session,messages,tools):
 # Like the real one: conversations are in the person's folder, for every server.
 def kept(name):return state/f'chat-{name}'
 def keep(session):kept(session['id']).write_text(json.dumps(session))
-def turn(session,text):
+def turn(session,text,mid):
  def send(kind,durable=True,last=False,**data):
   event={'type':kind,'data':{'sessionID':session['id'],**data}}
   if durable:
@@ -54,7 +54,7 @@ def turn(session,text):
  session['turns']+=1;message=f'msg_{session["turns"]}'
  send('session.execution.started')
  if 'crash' in text:time.sleep(.3);os._exit(1)
- tools=offered(session);messages=session['messages'];messages.append({'role':'user','content':text});answer=ask(session,messages,tools)
+ tools=offered(session);messages=session['messages'];messages.append({'role':'user','content':text,'id':mid});answer=ask(session,messages,tools)
  for call in answer.get('tool_calls',[]):
   name=call['function']['name'];ids={'assistantMessageID':message,'id':call['id']}
   send('session.tool.input.started',name=name,**ids);send('session.tool.called',input={},executed=False,**ids)
@@ -69,8 +69,8 @@ def turn(session,text):
 class Handler(BaseHTTPRequestHandler):
  protocol_version='HTTP/1.1'
  def log_message(self,*_):pass
- def reply(self,data=None,code=200):
-  body=b'' if data is None else json.dumps({'data':data}).encode()
+ def reply(self,data=None,code=200,raw=None):
+  body=json.dumps(raw).encode() if raw else b'' if data is None else json.dumps({'data':data}).encode()
   self.send_response(204 if data is None and code==200 else code);self.send_header('content-type','application/json');self.send_header('content-length',str(len(body)));self.end_headers();self.wfile.write(body)
  def handle_any(self):
   raw=self.rfile.read(int(self.headers.get('content-length') or 0));body=json.loads(raw) if raw else {}
@@ -87,10 +87,13 @@ class Handler(BaseHTTPRequestHandler):
   if route==('GET','/api/event'):
    mine=queue.Queue();listeners.append(mine);self.send_response(200);self.send_header('content-type','text/event-stream');self.send_header('connection','close');self.end_headers();self.wfile.flush()
    while True:self.wfile.write(f'data: {json.dumps(mine.get())}\n\n'.encode());self.wfile.flush()
+  if not kept(step[3]).exists():return self.reply(raw={'_tag':'SessionNotFoundError','sessionID':step[3]},code=404)
   if step[3] not in sessions:sessions[step[3]]=json.loads(kept(step[3]).read_text())
   session=sessions[step[3]]
   if self.command=='DELETE':kept(session['id']).unlink();return self.reply()
-  if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text']),daemon=True).start();return self.reply({'sessionID':session['id']})
+  if step[-1]=='message':
+   assert 'type=user&limit=200' in self.path;return self.reply([{'id':m['id'],'type':'user','text':m['content']} for m in session['messages'] if m['role']=='user'][::-1])
+  if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text'],body.get('id') or f'msg_{time.time_ns()}'),daemon=True).start();return self.reply({'sessionID':session['id']})
   self.reply({})
  do_GET=do_POST=do_PUT=do_DELETE=handle_any
 def watch():

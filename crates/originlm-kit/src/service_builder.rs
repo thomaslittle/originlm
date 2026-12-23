@@ -357,6 +357,7 @@ fn build_execution(
         .cloned()
         .collect::<BTreeSet<_>>();
     native_connections.extend(declarations.native_execution_connections());
+    let notes_dir = state_dir.clone();
     let service = match state_dir {
         Some(dir) => service.with_persistent_resume(
             dir,
@@ -561,6 +562,7 @@ fn build_execution(
                             input.native_resume,
                             &input.host_mcp_servers,
                             own_tools,
+                            notes_dir.as_deref(),
                         )
                         .await
                         .map(|agent| seed_native(agent, prior.clone()));

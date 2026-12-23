@@ -529,6 +529,7 @@ async fn opencode_suspend_keeps_the_session_and_resume_reattaches_it() {
         dir.path().into(),
         true,
         None,
+        None,
     )
     .await
     .unwrap();
@@ -546,6 +547,7 @@ async fn opencode_suspend_keeps_the_session_and_resume_reattaches_it() {
         dir.path().into(),
         true,
         Some("ses_kept".into()),
+        None,
     )
     .await
     .unwrap();
@@ -562,6 +564,7 @@ async fn opencode_suspend_keeps_the_session_and_resume_reattaches_it() {
         dir.path().into(),
         true,
         Some("ses_missing".into()),
+        None,
     )
     .await
     {

@@ -4,7 +4,7 @@
 //! written for a while. OpenCode keeps the conversation and its rules in the
 //! person's folder; the next message starts a new server, with a new password,
 //! that goes on with them.
-use super::{client_v2::Client, server::ManagedServer, v2_service};
+use super::{chat_notes::Note, client_v2::Client, server::ManagedServer, v2_service};
 use originlm_contracts::*;
 use originlm_runtime::{Agent, BoxFuture, TurnContext};
 use serde_json::Value;
@@ -59,6 +59,7 @@ pub(super) struct ToolChat {
     server: Arc<Mutex<Option<ManagedServer>>>,
     idle: Option<Duration>,
     timer: Option<JoinHandle<()>>,
+    note: Option<Note>,
 }
 impl ToolChat {
     /// `idle` is how long the server stays without a message; `None` keeps it
@@ -68,6 +69,7 @@ impl ToolChat {
         client: Client,
         server: ManagedServer,
         idle: Option<Duration>,
+        note: Option<Note>,
     ) -> Self {
         let mut chat = Self {
             origin,
@@ -75,6 +77,7 @@ impl ToolChat {
             server: Arc::new(Mutex::new(Some(server))),
             idle,
             timer: None,
+            note,
         };
         chat.start_timer();
         chat
@@ -144,16 +147,25 @@ impl Agent for ToolChat {
                 self.client.close().await?;
                 server.shutdown().await;
                 *slot = None;
+                if let Some(note) = self.note.take() {
+                    note.forget();
+                }
                 return Ok(());
             }
             // Only a server can remove the chat from the person's list, and
             // starting one takes longer than a close may: do it behind it.
             if let Some(id) = self.client.leave() {
                 let origin = self.origin.clone();
+                let note = self.note.take();
                 tokio::spawn(async move {
                     if let Ok(mut server) = origin.start_empty().await {
-                        let path = format!("api/session/{id}");
-                        let _ = server.endpoint.delete(&path, &[]).await;
+                        let _ = match note {
+                            Some(note) => note.remove_chat(&server.endpoint).await,
+                            None => {
+                                let path = format!("api/session/{id}");
+                                server.endpoint.delete(&path, &[]).await
+                            }
+                        };
                         server.shutdown().await;
                     }
                 });
