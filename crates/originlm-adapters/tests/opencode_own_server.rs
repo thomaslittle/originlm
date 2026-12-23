@@ -229,7 +229,7 @@ impl World {
             .env("OPENCODE_SERVER_PASSWORD", PASSWORD)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(std::fs::File::create(root.path().join("person-errors")).unwrap());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -256,13 +256,16 @@ impl World {
             person_port,
             seen,
         };
-        tokio::time::timeout(Duration::from_secs(20), async {
+        let started = tokio::time::timeout(Duration::from_secs(20), async {
             while world.person_servers().await.is_none() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
-        .await
-        .expect("the person's service must start");
+        .await;
+        if started.is_err() {
+            let said = std::fs::read_to_string(world.root.path().join("person-errors"));
+            panic!("the person's service must start, but said: {said:?}");
+        }
         world
     }
 

@@ -6,7 +6,7 @@ process is offered every tool server of that process, a session's rules decide
 with the last one that matches, and `--stdio` ends the process when its input
 closes. The model and the tools are the test's own HTTP servers.
 """
-import base64,fnmatch,json,os,queue,sys,threading,time,urllib.request
+import base64,fnmatch,json,os,queue,socketserver,sys,threading,time,urllib.request
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 port=next(int(a.split('=')[1]) for a in sys.argv if a.startswith('--port='))
@@ -105,6 +105,9 @@ def watch():
 if '--stdio' in sys.argv:threading.Thread(target=watch,daemon=True).start()
 class Server(ThreadingHTTPServer):
  daemon_threads=True
+ # Python's own asks the network for this computer's full name first, which
+ # can take longer than a test on macOS.
+ def server_bind(self):socketserver.TCPServer.server_bind(self);self.server_name,self.server_port='127.0.0.1',self.server_address[1]
  def handle_error(self,*_):pass
 # A forgotten copy ends by itself.
 threading.Timer(60,lambda:os._exit(3)).start()
