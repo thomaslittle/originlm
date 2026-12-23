@@ -542,7 +542,9 @@ fn build_execution(
                                 "Native executable unavailable",
                             )
                         })?;
-                        let own_tools = if input.writable {
+                        let own_tools = if input.review_requests {
+                            originlm_adapters::opencode::OwnTools::Reviewed
+                        } else if input.writable {
                             originlm_adapters::opencode::OwnTools::WorkspaceWrite
                         } else if input.native_policy {
                             originlm_adapters::opencode::OwnTools::Everything
