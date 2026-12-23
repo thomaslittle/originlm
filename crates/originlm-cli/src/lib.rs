@@ -793,11 +793,7 @@ pub fn run_from(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> std:
             }
             _ => {}
         }
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(4)
-            .enable_all()
-            .build()
+        let runtime = helper_runtime()
             .map_err(|_| DomainError::new(ErrorCode::ProviderUnavailable, "Runtime unavailable"))?;
         let result = runtime.block_on(execute(args));
         // Tokio stdin uses a blocking thread; an idle pipe must not hold shutdown forever.
@@ -810,5 +806,93 @@ pub fn run_from(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> std:
             eprintln!("{error}");
             std::process::ExitCode::from(2)
         }
+    }
+}
+
+/// On Windows every waiting read of a pipe holds one blocking thread: our own
+/// input, and the output and errors of each native client, which is silent for
+/// as long as its model thinks. The number is therefore left at Tokio's
+/// default. With a small limit an answer cannot be written before
+/// `write_timeout`, and the helper ends in the middle of a turn. Threads start
+/// only when they are needed and end when they are idle.
+fn helper_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use std::{sync::mpsc, time::Duration};
+
+    /// The stdio transport's own `write_timeout`.
+    const LIMIT: Duration = Duration::from_secs(5);
+
+    /// Two waiting reads for each of 64 sessions and 2 metadata probes, the
+    /// most the service allows at once, and one for our own input.
+    #[test]
+    fn waiting_reads_leave_a_thread_for_an_answer() {
+        let runtime = super::helper_runtime().unwrap();
+        let (release, held): (Vec<_>, Vec<_>) =
+            (0..2 * (64 + 2) + 1).map(|_| mpsc::channel::<()>()).unzip();
+        for wait in held {
+            runtime.spawn_blocking(move || wait.recv());
+        }
+        let answer = runtime.block_on(async {
+            tokio::time::timeout(LIMIT, tokio::task::spawn_blocking(|| "written")).await
+        });
+        drop(release);
+        runtime.shutdown_timeout(LIMIT);
+        assert_eq!(answer.expect("no thread was left").unwrap(), "written");
+    }
+
+    /// The same with real programs, whose pipes only Windows reads this way.
+    #[cfg(windows)]
+    #[test]
+    fn silent_programs_do_not_keep_another_from_being_read() {
+        use std::process::Stdio;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+            process::Command,
+        };
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let program = |name: &str| {
+            let mut command = Command::new(system.join("System32").join(name));
+            command.stdout(Stdio::piped()).kill_on_drop(true);
+            command
+        };
+        let runtime = super::helper_runtime().unwrap();
+        let answer = runtime.block_on(async {
+            let mut silent = Vec::new();
+            for _ in 0..4 {
+                // Waits for the end of its input, which stays open.
+                let mut child = program("sort.exe")
+                    .stdin(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let (mut output, mut errors) =
+                    (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+                tokio::spawn(async move { output.read_u8().await });
+                tokio::spawn(async move { errors.read_u8().await });
+                silent.push(child);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut speaker = program("cmd.exe")
+                .args(["/D", "/C", "echo ready"])
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut lines = BufReader::new(speaker.stdout.take().unwrap()).lines();
+            let answer = tokio::time::timeout(LIMIT, lines.next_line()).await;
+            for child in &mut silent {
+                child.start_kill().unwrap();
+            }
+            answer
+        });
+        runtime.shutdown_timeout(LIMIT);
+        let line = answer.expect("the silent programs held every thread");
+        assert_eq!(line.unwrap().as_deref(), Some("ready"));
     }
 }

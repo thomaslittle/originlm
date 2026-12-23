@@ -38,6 +38,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "io-std", "io-util", "si
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["process"] }
 
 [lints]
 workspace = true
