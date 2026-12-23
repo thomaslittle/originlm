@@ -6,7 +6,7 @@ The steps for the tests named in [contract v1](v1.md), section 15. **Draft, 2026
 
 - Fixture programs only: small stand-ins that speak the provider's protocol. No network, no real sign-in, no real home folder. Each test has its own temporary folder.
 - A test looks only at what an app gets from OriginLM, not at its insides.
-- Names are `contract_v1_01` to `contract_v1_11`, and `contract_v1_forbidden`.
+- Names are `contract_v1_01` to `contract_v1_12`, and `contract_v1_forbidden`.
 - **Each test runs in every CI run, also the ones that fail today.** Those are on a "not yet" list with the reason and the pull request that will cure them. A listed test must still fail, and for the reason written there. If it passes, CI is red until it is taken off the list. So nothing is skipped in silence, and the list cannot grow old.
 - Clauses that the app keeps (sections 3 and 6, and parts of 5, 9 and 11) need the same steps in the app. The part "In the app" says what to do there. An app's row in its own table turns "verified" only after that run.
 
@@ -192,6 +192,25 @@ This clause is the app's. OriginLM's part is that hiding changes nothing for oth
 
 **Expected today: fails.** There is no such consent, and taking rights away deletes OriginLM's copy (`originlm-runtime/src/engine.rs:753`). Cured by the consent change and the conversation change.
 
+## 12 Tools stay in their chat
+
+OpenCode only. The fixture is a small copy of the OpenCode server: like the real one, it offers a tool server to every session in the folder.
+
+1. The person's own server runs in folder A, with a chat of the person in it.
+2. App one opens a chat in A with tool `look` of server `one`. App two opens one in A with `look` of server `two`. Both stay open. Open a text chat without tools too.
+3. Send a message in each of the four chats.
+4. App one calls the tool of `two`, a tool of `one` that it did not list, and a tool of OpenCode itself. App two and the person call the tool of `one`.
+5. App one calls its own tool. Close app one's chat. App two calls its own tool.
+6. Open a chat and drop it without closing, as in a crash. Open one whose tool server refuses.
+
+**Must be seen.** 3: each app's model is offered its own tool and nothing else; the text chat none; the person's chat no tool of an app; the person's server has no tool server added. 4: every call answers that there is no such tool, and no tool server saw it. 5: each call reaches its own server once. 6: both servers end; the second chat is refused with the reason, not opened without tools. Always: neither the server's password nor the app's token is on a command line.
+
+**With the real program.** Steps 1 to 5 also run with an installed OpenCode, a model fixture on 127.0.0.1 and no account. That run is started by hand. **Until it has passed, no OpenCode chat with tools is called working.**
+
+**In the app.** The picker says "own OpenCode server for this chat", and the chat in the person's OpenCode list carries the app's name.
+
+**Expected today: fails** on main, where tools are added to the person's server. Cured by pull request #129, whose `opencode_own_server.rs` holds these steps.
+
 ## Forbidden stays off
 
 1. A route whose terms say `needs_agreement`, in an app given to others. Read the catalog, send a message.
@@ -214,4 +233,5 @@ It starts with this content, once the tests exist and have shown these results:
 | 05 | Cached tokens and plans | cost |
 | 06, 11, forbidden | No consent, list of connections or terms | consent |
 | 11 | OriginLM's copy is deleted | the conversation copy |
+| 12 | OpenCode shares an app's tools with the folder | #129 |
 | 10 | "Busy" and "already sent" look the same | the conversation copy |
