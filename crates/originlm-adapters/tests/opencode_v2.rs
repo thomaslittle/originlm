@@ -206,7 +206,6 @@ async fn run(mode: &'static str) -> (String, SessionState, usize, usize) {
         } else {
             deny_permissions()
         },
-        Vec::new(),
         dir.path().to_string_lossy().into_owned(),
     )
     .await
@@ -347,7 +346,6 @@ async fn rejects_missing_permission_echo_before_prompt() {
                 model(),
                 "upstream".into(),
                 deny_permissions(),
-                Vec::new(),
                 dir.path().to_string_lossy().into_owned(),
             )
             .await
@@ -384,7 +382,6 @@ async fn close_can_retry_a_failed_or_cancelled_delete() {
             model(),
             "upstream".into(),
             deny_permissions(),
-            Vec::new(),
             dir.path().to_string_lossy().into_owned(),
         )
         .await
@@ -416,7 +413,6 @@ async fn rejects_delayed_prior_turn_events_without_breaking_fresh_continuations(
             model(),
             "upstream".into(),
             deny_permissions(),
-            Vec::new(),
             dir.path().to_string_lossy().into_owned(),
         )
         .await
@@ -488,7 +484,6 @@ async fn uncertain_delete_responses_keep_owned_id_for_retry() {
             model(),
             "upstream".into(),
             deny_permissions(),
-            Vec::new(),
             dir.path().to_string_lossy().into_owned(),
         )
         .await

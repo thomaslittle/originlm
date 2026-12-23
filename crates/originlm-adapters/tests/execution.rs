@@ -41,8 +41,10 @@ fn spec(mode: &str) -> LaunchSpec {
     }
 }
 async fn setup(mode: &str) -> (Runtime, Session) {
+    setup_with(mode, config()).await
+}
+async fn setup_with(mode: &str, c: CodexExecution) -> (Runtime, Session) {
     let r = Runtime::new();
-    let c = config();
     let agent = open_codex(spec(mode), c.clone()).await.unwrap();
     let s = r
         .insert(
@@ -134,6 +136,19 @@ async fn native_cancel_interrupts_without_a_second_turn() {
 #[tokio::test]
 async fn native_approval_denial_reaches_client() {
     let (r, s) = setup("approval").await;
+    answer_the_review(r, s, false).await;
+}
+/// With `native_policy` Codex runs without a sandbox, and `on-request` would
+/// then ask for nothing. The peer checks that it is told to ask and that the
+/// app's yes, and nothing wider, comes back.
+#[tokio::test]
+async fn a_reviewed_native_session_asks_the_app_before_a_command() {
+    let mut c = config();
+    c.native_policy = true;
+    let (r, s) = setup_with("review_native", c).await;
+    answer_the_review(r, s, true).await;
+}
+async fn answer_the_review(r: Runtime, s: Session, yes: bool) {
     r.start("owner", &s.id, "hi".into(), "1".into())
         .await
         .unwrap();
@@ -153,7 +168,7 @@ async fn native_approval_denial_reaches_client() {
     })
     .await
     .unwrap();
-    r.approve("owner", &approval, false).unwrap();
+    r.approve("owner", &approval, yes).unwrap();
     finish(&r, &s).await;
     assert_eq!(
         r.get("owner", &s.id).unwrap().state,
