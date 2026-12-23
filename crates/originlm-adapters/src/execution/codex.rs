@@ -1,7 +1,7 @@
 use super::{CodexExecution, ManagedCredentialSource, PathBuf, failure, native_id};
 use crate::{
     codex::ManagedIdentity,
-    host_mcp::{HostTools, native_tool_refused},
+    host_mcp::HostTools,
     process::{LaunchSpec, Peer, exchange_with_identity},
 };
 use originlm_contracts::*;
@@ -464,7 +464,7 @@ impl CodexAgent {
                 .contains(&method)
                 {
                     self.peer.send(json!({"id":message["id"],"error":{"code":-32601,"message":"Unsupported client request"}})).await?;
-                    return Err(failure(ErrorCode::IntegrationRestricted));
+                    return Err(refused("request", method));
                 }
                 if p["threadId"] != thread || p["turnId"] != turn.as_deref().unwrap_or("") {
                     return Err(failure(ErrorCode::SessionRouteMismatch));
@@ -534,12 +534,15 @@ impl CodexAgent {
                                 status: codex_tool_status(method, item).into(),
                             })?;
                         }
-                        kind if self.text_only() && native_tool_item(kind) => {
+                        kind if self.text_only()
+                            && !plain_item(kind)
+                            && !host_tool_output(&self.host, item) =>
+                        {
                             if method == "item/started" {
                                 self.peer.sequence += 1;
                                 let _ = self.peer.send(json!({"id":self.peer.sequence,"method":"turn/interrupt","params":{"threadId":thread,"turnId":turn}})).await;
                             }
-                            return Err(native_tool_refused());
+                            return Err(refused("item", kind));
                         }
                         "commandExecution" | "fileChange" | "mcpToolCall" => {
                             cx.emit(EventPayload::Tool {
@@ -617,18 +620,54 @@ impl CodexAgent {
         }
     }
 }
-/// Thread items that are the client's own tools, never allowed in a text-only
-/// session (an `mcpToolCall` reaches here only when it is not a host tool).
-pub(crate) fn native_tool_item(kind: &str) -> bool {
+/// Thread items that hold only text or a note about the thread. Every other
+/// kind ends a text-only turn, one that a later Codex adds included: it may be
+/// a tool that this version does not know. Kinds as in the app-server schema of
+/// Codex 0.179.0.
+fn plain_item(kind: &str) -> bool {
     matches!(
         kind,
-        "commandExecution"
-            | "fileChange"
-            | "mcpToolCall"
-            | "dynamicToolCall"
-            | "webSearch"
-            | "imageGeneration"
-            | "collabAgentToolCall"
+        "userMessage"
+            | "hookPrompt"
+            | "agentMessage"
+            | "plan"
+            | "reasoning"
+            | "enteredReviewMode"
+            | "exitedReviewMode"
+            | "contextCompaction"
+    )
+}
+/// The answer of one of the app's own listed tools, reported as an item of its
+/// own; `namespace` is the server's, `mcp__<server>`.
+fn host_tool_output(host: &HostTools, item: &Value) -> bool {
+    item["type"] == "functionCallOutput"
+        && host.allows_qualified(&format!(
+            "{}__{}",
+            item["namespace"]
+                .as_str()
+                .unwrap_or("")
+                .trim_end_matches('_'),
+            item["name"].as_str().unwrap_or("")
+        ))
+}
+/// Names what Codex did, so that a kind this version does not know can be
+/// reported. Only the kind: no arguments, paths or results.
+fn refused(what: &str, kind: &str) -> DomainError {
+    let kind: String = kind
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "/_-".contains(*c))
+        .take(64)
+        .collect();
+    DomainError::new(
+        ErrorCode::IntegrationRestricted,
+        format!(
+            "Native tool use is not enabled (Codex {what}: {})",
+            if kind.is_empty() {
+                "unnamed"
+            } else {
+                kind.as_str()
+            }
+        ),
     )
 }
 fn codex_tool_status(method: &str, item: &Value) -> &'static str {

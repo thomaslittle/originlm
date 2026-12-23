@@ -378,6 +378,48 @@ async fn codex_non_host_tools_fail_a_text_only_turn() {
 }
 
 #[tokio::test]
+async fn codex_items_of_an_unknown_kind_end_the_turn_and_are_named() {
+    for kind in [
+        "aKindOfALaterCodex",
+        "subAgentActivity",
+        "imageView",
+        "sleep",
+        "dynamicToolCall",
+        "functionCallOutput",
+        "",
+    ] {
+        let (state, events) = codex_turn(&format!("host_kind_{kind}")).await;
+        assert_eq!(state, SessionState::Error, "{kind}: {events}");
+        assert!(
+            events.contains("INTEGRATION_RESTRICTED"),
+            "{kind}: {events}"
+        );
+        let named = if kind.is_empty() { "unnamed" } else { kind };
+        assert!(
+            events.contains(&format!("(Codex item: {named})")),
+            "{kind}: {events}"
+        );
+    }
+}
+#[tokio::test]
+async fn codex_text_and_the_apps_own_answers_do_not_end_the_turn() {
+    for kind in [
+        "userMessage",
+        "hookPrompt",
+        "agentMessage",
+        "plan",
+        "reasoning",
+        "contextCompaction",
+        "own_output",
+    ] {
+        let (state, events) = codex_turn(&format!("host_kind_{kind}")).await;
+        assert_eq!(state, SessionState::Completed, "{kind}: {events}");
+        assert!(events.contains("color is red"), "{kind}: {events}");
+        assert!(tool_events(&events).is_empty(), "{kind}: {events}");
+    }
+}
+
+#[tokio::test]
 async fn codex_refuses_a_host_name_already_configured() {
     let (state, events) = codex_turn("host_collision").await;
     assert_eq!(state, SessionState::Error);
