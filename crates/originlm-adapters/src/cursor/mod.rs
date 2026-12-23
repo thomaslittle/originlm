@@ -22,13 +22,6 @@ fn unavailable() -> DomainError {
     )
 }
 
-fn invalid() -> DomainError {
-    DomainError::new(
-        ErrorCode::ProtocolIncompatible,
-        "Cursor returned an unexpected response",
-    )
-}
-
 fn cached<T>(value: T) -> Observation<T> {
     let mut o = Observation::reported(
         value,

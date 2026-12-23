@@ -63,7 +63,7 @@ pub async fn probe(
                 "Native metadata workspace unavailable",
             )
         })?;
-    let result = match prepare(profile, workspace.path(), browser) {
+    match prepare(profile, workspace.path(), browser) {
         Ok(prepared) => {
             let auth = prepared.auth_method.clone();
             let result = metadata::probe_with_auth(
@@ -79,8 +79,7 @@ pub async fn probe(
             result
         }
         Err(error) => Err(error),
-    };
-    result
+    }
 }
 
 /// Whether the kit can launch this client with every native tool removed.
