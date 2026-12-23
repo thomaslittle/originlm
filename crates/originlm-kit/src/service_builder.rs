@@ -301,7 +301,8 @@ async fn probe_metadata(
     }
     match located.provider_id.as_str() {
         "codex" => codex::probe(located, connection, route).await,
-        "claude_code" => claude::probe(located, connection, route, reads_usage).await,
+        "claude_code" if reads_usage => claude::probe_with_usage(located, connection, route).await,
+        "claude_code" => claude::probe(located, connection, route).await,
         "grok" => originlm_adapters::grok::probe(located, connection, route).await,
         "opencode" => {
             let executable = located.executable.clone().ok_or_else(|| {
