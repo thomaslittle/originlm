@@ -814,7 +814,7 @@ async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
     next.say("mark:next call:originlm_one_look").await;
     assert_eq!(*world.seen.ran.lock().unwrap(), ["two/look", "one/look"]);
     // A server without a chat takes the dead one's from the person's list.
-    tokio::time::timeout(Duration::from_secs(40), left)
+    tokio::time::timeout(Duration::from_secs(20), left)
         .await
         .expect("the chat must leave the person's list")
         .unwrap();
