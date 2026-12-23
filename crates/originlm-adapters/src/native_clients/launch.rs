@@ -199,7 +199,6 @@ fn prepare_for(
         .tempdir()
         .map_err(|_| error(ErrorCode::ProviderUnavailable))?;
     let mut env = BTreeMap::<OsString, OsString>::new();
-    let mut auth_method = None;
     let (executable, args) = match profile.provider {
         NativeProvider::GeminiCli => {
             let (executable, mut args) = gemini_executable(&profile.executable)?;
@@ -271,6 +270,6 @@ fn prepare_for(
             env,
         },
         scratch,
-        auth_method,
+        auth_method: None,
     })
 }
