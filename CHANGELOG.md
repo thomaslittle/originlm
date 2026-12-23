@@ -1,29 +1,45 @@
 # Changelog
 
+## Unreleased
+
+- **Behavior change:** feat(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is no longer refused. It runs on an `opencode serve` of its own, which no other session can use and which ends with the session and with the helper; nothing is added to the person's OpenCode service. The person's own tool servers are not started there unless `native_policy` was granted, and OpenCode's session and automation tools are forbidden there. After 5 minutes without a message that server stops, and the next message starts it again with the same conversation (not with `native_policy`). The chat uses the person's OpenCode sign-in and is in their OpenCode list as "<server names>: OriginLM chat" until it is closed; after a crash, or when the helper ends first, it stays there.
+- fix(opencode): when an OpenCode 2 server stops in the middle of an answer, the turn ends with `PROVIDER_UNAVAILABLE` ("OpenCode stopped before the answer was complete") instead of `PROTOCOL_INCOMPATIBLE`.
+
+## 0.1.0-alpha.31
+
+### Security
+
+In the versions named, a tool could run, or be reached, without the app or the person having allowed it, or OriginLM read more than it should. Update to 0.1.0-alpha.31.
+
+- **Saved logins of other programs are no longer read.** Up to alpha.30 OriginLM read the saved logins of Claude Code, Gemini CLI, GitHub Copilot, Cursor, Pi and Antigravity to show plan usage. It no longer does, so some usage numbers are gone: Claude Code's comes from Claude Code itself (given 45 seconds where usage was asked for), and Gemini CLI, GitHub Copilot, Cursor and Pi rows say that they do not report usage to other programs.
+- **OpenCode 2 refuses an app's own tools** (`hostMcpServers`, `CAPABILITY_UNSUPPORTED`) until it can keep them to one chat. In alpha.26 to alpha.30 they were added to the person's running OpenCode service, so other sessions in the same folder could see and use them. If an older version added tools, restart the OpenCode background service to remove them.
+- **OpenCode refuses `permissionMode: "workspace_write"`** until it can be limited to the folder. In alpha.26 to alpha.30 it allowed every OpenCode tool, shell and web included. `native_policy`, with its own grant, still allows everything.
+- **OpenCode refuses per-tool review** (`reviewRequests`) until it can ask the app. In alpha.26 to alpha.30 it was ignored, and with `native_policy` tools ran without asking.
+- **OpenCode 2 text sessions forbid every tool first.** In alpha.26 to alpha.30 tools were forbidden one by one by name, so tools that newer OpenCode versions added were offered to the model and could run.
+- **Codex with `native_policy` and `reviewRequests` asks the app.** In every version up to alpha.30 commands ran and files were changed without asking. Codex's offer to remember a command is never accepted.
+- **Claude Code with `native_policy` and `reviewRequests` asks the app.** In every version up to alpha.30, if the person's own Claude settings bypassed permissions, Claude Code never asked. Such a session now runs in Claude Code's default mode; the person's own allow rules still apply.
+- **Dependencies with security notices are updated** in what ships: rustls-webpki 0.103.16 and webpki-roots 1.0.10 (certificates of a distrusted authority were accepted), serde_json 1.0.157 and url 2.5.9 (crashes on crafted input). Withdrawn versions of serde and pin-project-lite are replaced. `chrono` is still used and is reported as unmaintained.
+
+No client asks before what it regards as only reading.
+
+### Antigravity
+
+- **Antigravity waits for the next version.** OriginLM reads no Antigravity sign-in and starts neither `agy` nor the Antigravity ACP server: `agy` 1.5+ uses one Google sign-in for the whole machine unless told otherwise.
+
+### Other changes
+
+- fix(runtime): a turn ended with `TIMEOUT` 10 minutes after it began, even while the provider was still reporting. The limit is now on silence: a turn ends when its provider has sent nothing for it for 10 minutes, and goes on as long as it reports, a tool's progress included. A server's own heartbeat does not count. A streamed HTTP answer no longer has a 10-minute limit on its whole length either.
+- fix(cli): `originlm serve --stdio` could end itself in the middle of a turn on Windows (exit code 2, `Timeout`). Each read of a pipe that waits holds one blocking thread there, and the helper had four: two native clients that were silent, such as the turn's own and one that reads the plan usage, held them all, and the next answer could not be written within 5 seconds. The helper now uses Tokio's default limit, as `originlm-native-host` does.
+- fix(opencode): an OpenCode 2 sign-in made only with an OpenCode Go key was reported as needing sign-in (`OPENCODE_NO_CONNECTION`), because only the Console integration (`/api/integration/opencode`) was checked. The OpenCode Go integration (`/api/integration/opencode-go`) is now checked too; a saved connection in either reports the connection as authenticated, still as OpenCode-reported evidence.
+- fix(claude): a turn ended with `PROTOCOL_INCOMPATIBLE` ("Claude metadata is unavailable") when a tool ran longer than 30 seconds. Claude Code then sends a `tool_progress` message, which the adapter did not know. It now ignores that and `tool_use_summary`; other unknown messages still end the turn.
+- fix(claude): a model list no longer waits for the plan usage. `connections.probe` answers once Claude Code has reported its models and has given usage 2 seconds; `olm usage`, the MCP server and hosts that asked for usage still wait for it.
+- fix(opencode): several copies of the program (npm, the desktop app) are one entry, the one the shell would start, instead of up to three of which some failed. A just-started OpenCode service that lists no models yet is asked again; if a signed-in service still lists none, the probe fails and says so.
+
 ## 0.1.0-alpha.30
 
 - Keep both local npm command shims under the SDK package and verify both start the packaged helper.
 - Show Antigravity IDE and agy CLI quota as distinct profiles, and show progress while the CLI checks provider usage.
 - Align the install and usage guides with the alpha release and current provider behavior.
-
-## Unreleased
-
-- **Behavior change:** feat(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is no longer refused. It runs on an `opencode serve` of its own, which no other session can use and which ends with the session and with the helper; nothing is added to the person's OpenCode service. The person's own tool servers are not started there unless `native_policy` was granted, and OpenCode's session and automation tools are forbidden there. After 5 minutes without a message that server stops, and the next message starts it again with the same conversation (not with `native_policy`). The chat uses the person's OpenCode sign-in and is in their OpenCode list as "<server names>: OriginLM chat" until it is closed; after a crash, or when the helper ends first, it stays there.
-- fix(opencode): when an OpenCode 2 server stops in the middle of an answer, the turn ends with `PROVIDER_UNAVAILABLE` ("OpenCode stopped before the answer was complete") instead of `PROTOCOL_INCOMPATIBLE`.
-- **Security, behavior change:** fix(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is refused with `CAPABILITY_UNSUPPORTED` ("OpenCode cannot keep this app's tools to this chat yet"). Earlier versions added the app's tool server to the person's running OpenCode service, which offers it to every session in the same folder: another app's, and the person's own, could see and call those tools. Nothing is added to that service any more. A server that an older helper left is named in the refusal; restarting the OpenCode background service removes it.
-- **Security, behavior change:** fix(opencode): `permissionMode: "workspace_write"` on OpenCode is refused with `CAPABILITY_UNSUPPORTED` ("OpenCode cannot be limited to changing files in this folder yet"). On OpenCode 2 it allowed every tool OpenCode has, shell and web included. `native_policy`, which needs its own grant, still allows everything OpenCode has.
-- **Security, behavior change:** fix(opencode): `reviewRequests` on OpenCode is refused with `CAPABILITY_UNSUPPORTED` ("OpenCode cannot ask this app before it uses a tool yet"). It was dropped without a word: with `native_policy` on OpenCode 2 every tool ran without asking the app.
-- **Security, behavior change:** fix(codex): a session with `native_policy` and `reviewRequests` asks the app before a command. Codex was told to ask `on-request`, which without its sandbox means never, so commands ran unasked. It is now told `untrusted`: it asks before every command that it does not know to be only reading. A request that carries Codex's offer to remember the command is now shown to the app; it was declined without asking. The offer itself is never accepted.
-- **Security, behavior change:** fix(claude): a session with `native_policy` and `reviewRequests` starts Claude Code with `--permission-mode default`. Without it the mode of the person's own settings applied, and with `bypassPermissions` there Claude Code never asked the app. `native_policy` alone keeps the person's mode.
-- **Security:** fix(opencode): an OpenCode 2 text session forbids every tool and then allows only what is listed. Tools were forbidden one by one by name, so tools that later versions added, such as `opencode_session_create`, `automation_create` and `generate_image` in 2.6.4, were offered to the model and could run.
-- fix(runtime): a turn ended with `TIMEOUT` 10 minutes after it began, even while the provider was still reporting. The limit is now on silence: a turn ends when its provider has sent nothing for it for 10 minutes, and goes on as long as it reports, a tool's progress included. A server's own heartbeat does not count. A streamed HTTP answer no longer has a 10-minute limit on its whole length either.
-- fix(cli): `originlm serve --stdio` could end itself in the middle of a turn on Windows (exit code 2, `Timeout`). Each read of a pipe that waits holds one blocking thread there, and the helper had four: two native clients that were silent, such as the turn's own and one that reads the plan usage, held them all, and the next answer could not be written within 5 seconds. The helper now uses Tokio's default limit, as `originlm-native-host` does.
-- fix(opencode): an OpenCode 2 sign-in made only with an OpenCode Go key was reported as needing sign-in (`OPENCODE_NO_CONNECTION`), because only the Console integration (`/api/integration/opencode`) was checked. The OpenCode Go integration (`/api/integration/opencode-go`) is now checked too; a saved connection in either reports the connection as authenticated, still as OpenCode-reported evidence.
-- fix(claude): a turn ended with `PROTOCOL_INCOMPATIBLE` ("Claude metadata is unavailable") when a tool ran longer than 30 seconds. Claude Code then sends a `tool_progress` message, which the adapter did not know. It now ignores that and `tool_use_summary`; other unknown messages still end the turn.
-- **Antigravity is not in this version.** OriginLM no longer reads any Antigravity sign-in on the computer (the `gemini:antigravity` credential-store entry, the `agy` token file, the IDE's state database, T3 Code's folders), no longer calls Google with one, and does not start `agy` or the Antigravity ACP server: `agy` 1.5+ uses one Google sign-in for the whole machine unless told otherwise. It comes back with an account signed in through OriginLM, in a folder of its own.
-- **OriginLM reads no saved login of another program any more**, and calls no provider with one. Claude Code's plan usage comes from Claude Code itself (`get_usage`, given 45 seconds where usage was asked for; slower than before). Gemini CLI, GitHub Copilot, Cursor and Pi do not report usage to other programs, and their rows say so.
-- fix(claude): a model list no longer waits for the plan usage. `connections.probe` answers once Claude Code has reported its models and has given usage 2 seconds; `olm usage`, the MCP server and hosts that asked for usage still wait for it.
-- fix(opencode): several copies of the program (npm, the desktop app) are one entry, the one the shell would start, instead of up to three of which some failed. A just-started OpenCode service that lists no models yet is asked again; if a signed-in service still lists none, the probe fails and says so.
 
 ## 0.1.0-alpha.29 - 2026-11-22
 
