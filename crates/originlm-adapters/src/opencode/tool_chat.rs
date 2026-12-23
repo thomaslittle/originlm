@@ -141,10 +141,16 @@ impl Agent for ToolChat {
             if let Some(server) = slot.as_mut()
                 && !server.exited()
             {
-                self.client.close().await?;
-                server.shutdown().await;
-                *slot = None;
-                return Ok(());
+                match self.client.close().await {
+                    Ok(()) => {
+                        server.shutdown().await;
+                        *slot = None;
+                        return Ok(());
+                    }
+                    Err(error) if !server.exited() => return Err(error),
+                    // It ended just now: go on as with a stopped one.
+                    Err(_) => {}
+                }
             }
             // Only a server can remove the chat from the person's list, and
             // starting one takes longer than a close may: do it behind it.
