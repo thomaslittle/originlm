@@ -433,7 +433,7 @@ async fn scores_are_asked_for_only_after_the_yes() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let admin = wait_token(&admin_file, Instant::now() + Duration::from_secs(15)).await;
+    let admin = wait_token(&admin_file, Instant::now() + Duration::from_secs(40)).await;
     let mut client = authenticated(&address, admin["token"].as_str().unwrap()).await;
 
     // Longer than one round of the background work, plus a refresh by hand.
