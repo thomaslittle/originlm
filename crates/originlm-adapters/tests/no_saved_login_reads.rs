@@ -154,3 +154,41 @@ fn no_code_names_another_programs_saved_login_or_its_usage_calls() {
         }
     }
 }
+
+/// Every request and handshake says it is OriginLM. A provider that answers only
+/// another program's name gets no request from OriginLM.
+#[test]
+fn no_code_gives_another_programs_name_as_its_own() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = vec![];
+    for entry in std::fs::read_dir(crates).unwrap().flatten() {
+        sources(&entry.path().join("src"), &mut files);
+    }
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (at, call) in text.match_indices(".user_agent(") {
+            let named: String = text[at + call.len()..].chars().take(40).collect();
+            assert!(
+                named.to_lowercase().contains("originlm/"),
+                "{} sends another User-Agent: {named}",
+                file.display()
+            );
+        }
+        let lower = text.to_lowercase();
+        for forbidden in [
+            "\"user-agent\"",
+            "header::user_agent",
+            "claude-cli/",
+            "claude-code/2",
+            "geminicli/",
+            "codex_cli_rs/",
+            "\"zed\"",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "{} names {forbidden}",
+                file.display()
+            );
+        }
+    }
+}
