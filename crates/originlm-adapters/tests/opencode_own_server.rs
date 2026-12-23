@@ -576,14 +576,15 @@ async fn only_chats_left_over_from_originlm_are_removed_at_the_next_start() {
     // All of them are open at first, so that none removes another.
     let (crashed, a) = start("crashed").await;
     let (continued, b) = start("continued").await;
+    let (shell, f) = start("shell").await;
     let (elsewhere, c) = start("elsewhere").await;
     let (gone, d) = start("gone").await;
     let (used, in_use) = start("used").await;
     let (unknown, e) = start("unknown").await;
     let theirs = Chat::new(world.open(None, true).await.unwrap());
     let all = chats();
-    assert_eq!((all.len(), notes().len()), (7, 6));
-    drop((a, b, c, d, e));
+    assert_eq!((all.len(), notes().len()), (8, 7));
+    drop((a, b, c, d, e, f));
 
     // The person writes in one of them, in their own OpenCode.
     let path = format!("api/session/{continued}/prompt");
@@ -602,6 +603,10 @@ async fn only_chats_left_over_from_originlm_are_removed_at_the_next_start() {
     })
     .await
     .unwrap();
+    // In another one they only run a command.
+    let path = format!("api/session/{shell}/shell");
+    let body = json!({"command":"echo"});
+    world.person().action(&path, &[], body).await.unwrap();
     // One is in another OpenCode folder, one is gone, and of one OriginLM knows
     // nothing: it only looks like the others.
     let note = world.notes().join(&elsewhere);

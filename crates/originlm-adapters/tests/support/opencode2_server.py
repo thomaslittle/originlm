@@ -92,7 +92,8 @@ class Handler(BaseHTTPRequestHandler):
   session=sessions[step[3]]
   if self.command=='DELETE':kept(session['id']).unlink();return self.reply()
   if step[-1]=='message':
-   assert 'type=user&limit=200' in self.path;return self.reply([{'id':m['id'],'type':'user','text':m['content']} for m in session['messages'] if m['role']=='user'][::-1])
+   assert self.path.endswith('?limit=200');return self.reply([{'id':m.get('id','msg_x'),'type':m['role'],'text':m['content']} for m in session['messages'] if m['role']!='tool'][::-1])
+  if step[-1]=='shell':session['messages'].append({'role':'shell','content':body['command']});keep(session);return self.reply()
   if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text'],body.get('id') or f'msg_{time.time_ns()}'),daemon=True).start();return self.reply({'sessionID':session['id']})
   self.reply({})
  do_GET=do_POST=do_PUT=do_DELETE=handle_any

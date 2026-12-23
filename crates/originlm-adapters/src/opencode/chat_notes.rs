@@ -143,16 +143,21 @@ pub(super) async fn remove_left(directory: &Path, place: &str, endpoint: &Endpoi
         };
         let path = format!("api/session/{}/message", note.session);
         let limit = PAGE.to_string();
-        let query = [("type", "user"), ("limit", limit.as_str())];
+        let query = [("limit", limit.as_str())];
         let found = endpoint.json_query_limited(&path, &query, None, 8 * 1024 * 1024);
         match found.await {
             Ok(found) => {
                 let Some(messages) = found["data"].as_array() else {
                     continue;
                 };
-                let ours = |message: &Value| {
-                    let id = message["id"].as_str();
-                    id.is_some_and(|id| id.starts_with(OUR_MESSAGE))
+                // A shell command or a summary, for one, is the person's.
+                let ours = |message: &Value| match message["type"].as_str() {
+                    Some("user") => {
+                        let id = message["id"].as_str();
+                        id.is_some_and(|id| id.starts_with(OUR_MESSAGE))
+                    }
+                    Some("assistant" | "idle") => true,
+                    _ => false,
                 };
                 if messages.len() < PAGE && messages.iter().all(ours) {
                     let _ = note.remove_chat(endpoint).await;
