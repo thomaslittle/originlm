@@ -402,6 +402,7 @@ fn build_execution(
                     &input.located,
                 );
                 let native_browser = execution_native.browser_blocker.clone();
+                let notes_dir = notes_dir.clone();
                 Box::pin(async move {
                     // A resumed native conversation already has its history. Only a
                     // fresh provider session receives the handoff.
