@@ -54,6 +54,7 @@ async fn live_claude_turn_calls_host_and_native_tools() {
         workspace.path().canonicalize().unwrap(),
         &servers,
         native_tools,
+        native_tools,
     )
     .unwrap();
     claude::client::probe_host_mcp_policy(

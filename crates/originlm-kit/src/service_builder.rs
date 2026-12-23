@@ -615,6 +615,7 @@ fn build_execution(
                             input.workspace,
                             &input.host_mcp_servers,
                             input.native_policy,
+                            input.review_requests,
                         )?;
                         let host =
                             originlm_adapters::host_mcp::HostTools::new(&input.host_mcp_servers);

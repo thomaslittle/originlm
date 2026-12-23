@@ -173,6 +173,36 @@ fn claude_launch_writes_a_private_config_and_keeps_tools_disabled() {
     assert!(!path.exists() && !dir.exists());
 }
 #[test]
+fn claude_asks_in_its_default_mode_only_when_the_app_reviews() {
+    let (dir, located) = fake_claude();
+    for servers in [vec![], servers()] {
+        let modes = |native: bool, review: bool| -> Vec<String> {
+            let launch = claude::launch::launch_with_host_mcp_policy(
+                &located,
+                dir.path().into(),
+                &servers,
+                native,
+                review,
+            )
+            .unwrap();
+            let args: Vec<String> = launch
+                .spec
+                .args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            args.windows(2)
+                .filter(|pair| pair[0] == "--permission-mode")
+                .map(|pair| pair[1].clone())
+                .collect()
+        };
+        assert_eq!(modes(true, true), ["default"]);
+        // The person's own mode stays when no review was asked for.
+        assert!(modes(true, false).is_empty());
+        assert_eq!(modes(false, false), ["dontAsk"]);
+    }
+}
+#[test]
 fn claude_launch_without_host_servers_is_unchanged() {
     let (_home, located) = fake_claude();
     let plain = claude::launch::launch(&located, std::env::temp_dir()).unwrap();
