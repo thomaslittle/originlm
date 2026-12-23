@@ -57,6 +57,8 @@ Usage:
       [--allow-writes] [--allow-native-policy] [--review-native-requests] [--allow-paid-options]
       [--warm-metadata] [--no-metadata-cache]
   Reusable provider grants: --allow-metadata PROVIDER --allow-execution PROVIDER
+  --allow-native-policy lets an app ask for a session with the client's own tools, such as
+  shell, files and web. For OpenCode that is everything OpenCode has.
   --allow-usage cursor is accepted and reads nothing more: Cursor does not report
   usage to other programs. It makes a probe wait for the usage other clients report.
   Kiro is metadata-only in this release: --allow-metadata kiro reads the CLI version,

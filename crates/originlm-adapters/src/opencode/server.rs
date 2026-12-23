@@ -44,7 +44,8 @@ pub fn resolve_executable(candidate: &Path) -> Result<PathBuf> {
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if name == "opencode.exe" {
+    // The desktop app carries the same command line as `opencode-cli`.
+    if name == "opencode.exe" || name == "opencode-cli.exe" {
         return Ok(candidate.to_owned());
     }
     let wrapper =
@@ -63,7 +64,7 @@ pub fn resolve_executable(candidate: &Path) -> Result<PathBuf> {
         }
         return Err(missing());
     }
-    if !cfg!(windows) && name == "opencode" {
+    if !cfg!(windows) && (name == "opencode" || name == "opencode-cli") {
         return Ok(candidate.to_owned());
     }
     Err(missing())

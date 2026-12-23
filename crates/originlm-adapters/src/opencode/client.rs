@@ -215,6 +215,7 @@ impl Client {
             if p["sessionID"] != id {
                 continue;
             }
+            cx.alive();
             match event["type"].as_str() {
                 Some("message.part.delta") if p["field"] == "text" => {
                     let message = sid(&p["messageID"])?;

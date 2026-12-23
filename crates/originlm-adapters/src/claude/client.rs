@@ -435,6 +435,9 @@ impl ClaudeAgent {
                     self.session = Some(id.into());
                 }
             }
+            if response["type"] != "rate_limit_event" {
+                cx.alive();
+            }
             match response["type"].as_str() {
                 Some("control_request") => {
                     let id = response["request_id"]

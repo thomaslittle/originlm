@@ -350,6 +350,23 @@ impl<F: LocalFilesystem> Scanner<F> {
                 .take(8)
                 .map(|group| preferred_executable(group, env.platform))
                 .collect();
+            // Copies of OpenCode share one sign-in and one background service,
+            // so they are one entry: the copy the shell would start, else a
+            // command-line install before the one bundled with the desktop app.
+            if definition.id == "opencode"
+                && let Some(chosen) = executables.iter().flatten().min_by_key(|path| {
+                    let on_path = env
+                        .search_path
+                        .iter()
+                        .position(|directory| path.parent() == Some(directory.as_path()));
+                    let bundled = path
+                        .file_stem()
+                        .is_some_and(|stem| stem.eq_ignore_ascii_case("opencode-cli"));
+                    (on_path.unwrap_or(usize::MAX), bundled)
+                })
+            {
+                executables = vec![Some(chosen.clone())];
+            }
             if executables.is_empty() {
                 executables.push(None);
             }

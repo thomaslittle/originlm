@@ -112,15 +112,19 @@ pub fn launch_with_host_mcp(
     cwd: PathBuf,
     servers: &[HostMcpServer],
 ) -> Result<HostMcpLaunch> {
-    launch_with_host_mcp_policy(located, cwd, servers, false)
+    launch_with_host_mcp_policy(located, cwd, servers, false, false)
 }
 /// Host MCP attachment with optional provider-native tools. Native tools are
 /// exposed only when the host has granted `native_policy` for this session.
+/// With `review_requests` Claude Code asks in its default mode, whatever mode
+/// the person's settings name: one that bypasses permissions would never ask
+/// the app. Their own allow rules still apply.
 pub fn launch_with_host_mcp_policy(
     located: &LocatedClient,
     cwd: PathBuf,
     servers: &[HostMcpServer],
     native_policy: bool,
+    review_requests: bool,
 ) -> Result<HostMcpLaunch> {
     let mut spec = launch(located, cwd)?;
     if !servers.is_empty() || native_policy {
@@ -145,6 +149,10 @@ pub fn launch_with_host_mcp_policy(
         // protocol so the host can mediate the native client's policy.
         spec.args.push("--permission-prompt-tool".into());
         spec.args.push("stdio".into());
+        if review_requests {
+            spec.args.push("--permission-mode".into());
+            spec.args.push("default".into());
+        }
     }
     if servers.is_empty() {
         return Ok(HostMcpLaunch {

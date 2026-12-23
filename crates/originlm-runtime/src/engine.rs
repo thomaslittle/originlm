@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
+/// How long a running turn may go without a sign of life from its provider.
+const SILENCE_LIMIT: Duration = Duration::from_secs(600);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn id(prefix: &str) -> String {
     format!("{prefix}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
@@ -43,9 +45,29 @@ pub(crate) struct Cell {
     pub conversation: Option<String>,
     /// Compact notes for the current turn (tool calls, produced artifacts).
     pub turn_notes: Mutex<Vec<String>>,
+    /// When the provider last gave a sign of life in the running turn.
+    last_sign: Mutex<tokio::time::Instant>,
+    silence_limit: Duration,
     costs: Arc<Mutex<crate::costs::CostLedger>>,
 }
 impl Cell {
+    pub fn alive(&self) {
+        if let Ok(mut last) = self.last_sign.lock() {
+            *last = tokio::time::Instant::now();
+        }
+    }
+    /// When the running turn ends unless the provider gives a sign of life.
+    fn silence_ends(&self) -> Option<tokio::time::Instant> {
+        Some(*self.last_sign.lock().ok()? + self.silence_limit)
+    }
+    /// Resolves once the provider has been silent for the whole limit.
+    async fn silent(&self) {
+        while let Some(end) = self.silence_ends()
+            && tokio::time::Instant::now() < end
+        {
+            tokio::time::sleep_until(end).await;
+        }
+    }
     fn note(&self, note: String) {
         if self.conversation.is_none() {
             return;
@@ -153,6 +175,7 @@ impl Cell {
         if !self.active.load(Ordering::Acquire) {
             return Err(err(ErrorCode::LocalAccessDenied));
         }
+        self.alive();
         let state = self
             .state
             .lock()
@@ -207,8 +230,14 @@ pub struct Runtime {
     journals: Mutex<BTreeMap<String, Arc<Mutex<Journal>>>>,
     artifacts: Arc<Mutex<crate::artifact::ArtifactStore>>,
     transcripts: Arc<Mutex<BTreeMap<(String, String), Transcript>>>,
+    silence_limit: Option<Duration>,
 }
 impl Runtime {
+    /// Replaces the 10 minutes a turn may stay silent before it ends.
+    pub fn with_silence_limit(mut self, limit: Duration) -> Self {
+        self.silence_limit = Some(limit);
+        self
+    }
     pub fn cost_usage(&self, owner: Option<&str>) -> Result<Vec<CostUsage>> {
         Ok(self
             .costs
@@ -424,6 +453,8 @@ impl Runtime {
                 transcripts: self.transcripts.clone(),
                 conversation,
                 turn_notes: Mutex::new(Vec::new()),
+                last_sign: Mutex::new(tokio::time::Instant::now()),
+                silence_limit: self.silence_limit.unwrap_or(SILENCE_LIMIT),
                 costs: self.costs.clone(),
             }),
         );
@@ -791,6 +822,7 @@ async fn run(
             cancel: cancel.clone(),
             images,
         };
+        cell.alive();
         let operation = driver.turn(prompt, options, cx);
         tokio::pin!(operation);
         tokio::select! {
@@ -798,7 +830,7 @@ async fn run(
          _=async{if !*cancel.borrow(){let _=cancel.changed().await;}}=>{
           let _=tokio::time::timeout(Duration::from_secs(2),&mut operation).await;Err(err(ErrorCode::Cancelled))
          },
-         _=tokio::time::sleep(Duration::from_secs(600))=>Err(err(ErrorCode::Timeout))
+         _=cell.silent()=>Err(DomainError::new(ErrorCode::Timeout,format!("The provider sent nothing for {} seconds",cell.silence_limit.as_secs())))
         }
     } else {
         Err(err(ErrorCode::ProviderUnavailable))

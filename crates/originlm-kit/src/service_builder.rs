@@ -542,6 +542,15 @@ fn build_execution(
                                 "Native executable unavailable",
                             )
                         })?;
+                        let own_tools = if input.review_requests {
+                            originlm_adapters::opencode::OwnTools::Reviewed
+                        } else if input.writable {
+                            originlm_adapters::opencode::OwnTools::WorkspaceWrite
+                        } else if input.native_policy {
+                            originlm_adapters::opencode::OwnTools::Everything
+                        } else {
+                            originlm_adapters::opencode::OwnTools::Forbidden
+                        };
                         return originlm_adapters::opencode::open_session(
                             &executable,
                             input.located.scope.as_ref(),
@@ -551,7 +560,7 @@ fn build_execution(
                             input.persistent,
                             input.native_resume,
                             &input.host_mcp_servers,
-                            input.writable || input.native_policy,
+                            own_tools,
                         )
                         .await
                         .map(|agent| seed_native(agent, prior.clone()));
@@ -606,6 +615,7 @@ fn build_execution(
                             input.workspace,
                             &input.host_mcp_servers,
                             input.native_policy,
+                            input.review_requests,
                         )?;
                         let host =
                             originlm_adapters::host_mcp::HostTools::new(&input.host_mcp_servers);
