@@ -86,14 +86,21 @@ impl ToolChat {
     }
     fn start_timer(&mut self) {
         self.stop_timer();
-        let Some(idle) = self.idle else { return };
+        let Some(idle) = self.idle.filter(|_| self.client.is_open()) else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
         // Weak: a dropped chat must not leave its server to this timer.
         let server = Arc::downgrade(&self.server);
-        self.timer = Some(tokio::spawn(async move {
+        self.timer = Some(runtime.spawn(async move {
             tokio::time::sleep(idle).await;
             let Some(server) = server.upgrade() else {
                 return;
             };
+            // From here to the kill nothing waits, so an abort of this task
+            // finds the server either still in its place or already killed.
             let stopped = server.lock().await.take();
             if let Some(mut stopped) = stopped {
                 stopped.shutdown().await;
@@ -111,6 +118,20 @@ impl ToolChat {
         Ok(())
     }
 }
+/// The idle time stands still while a chat is used, and starts anew however
+/// that use ends, also when it is dropped in the middle.
+struct Busy<'a>(&'a mut ToolChat);
+impl<'a> Busy<'a> {
+    fn new(chat: &'a mut ToolChat) -> Self {
+        chat.stop_timer();
+        Self(chat)
+    }
+}
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.start_timer();
+    }
+}
 impl Agent for ToolChat {
     fn turn<'a>(
         &'a mut self,
@@ -119,29 +140,28 @@ impl Agent for ToolChat {
         mut context: TurnContext,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            self.stop_timer();
+            let chat = Busy::new(self);
             let ready = tokio::select! {
-                ready = self.ready() => ready,
+                ready = chat.0.ready() => ready,
                 _ = context.cancelled() => {
                     Err(DomainError::new(ErrorCode::Cancelled, "Session cancelled"))
                 }
             };
-            let result = match ready {
-                Ok(()) => self.client.turn(prompt, options, context).await,
+            match ready {
+                Ok(()) => chat.0.client.turn(prompt, options, context).await,
                 Err(error) => Err(error),
-            };
-            self.start_timer();
-            result
+            }
         })
     }
     fn close(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            self.stop_timer();
-            let mut slot = self.server.lock().await;
+            let busy = Busy::new(self);
+            let chat = &mut *busy.0;
+            let mut slot = chat.server.lock().await;
             if let Some(server) = slot.as_mut()
                 && !server.exited()
             {
-                match self.client.close().await {
+                match chat.client.close().await {
                     Ok(()) => {
                         server.shutdown().await;
                         *slot = None;
@@ -154,8 +174,8 @@ impl Agent for ToolChat {
             }
             // Only a server can remove the chat from the person's list, and
             // starting one takes longer than a close may: do it behind it.
-            if let Some(id) = self.client.leave() {
-                let origin = self.origin.clone();
+            if let Some(id) = chat.client.leave() {
+                let origin = chat.origin.clone();
                 tokio::spawn(async move {
                     if let Ok(mut server) = origin.start_empty().await {
                         let path = format!("api/session/{id}");

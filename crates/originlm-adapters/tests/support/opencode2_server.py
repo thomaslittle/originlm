@@ -11,14 +11,12 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 port=next(int(a.split('=')[1]) for a in sys.argv if a.startswith('--port='))
 state=Path(os.environ['XDG_STATE_HOME'])
-(state/f'argv-{port}').write_text(json.dumps(sys.argv))
+# As with the real one, a server that gets no port ends with an error.
+if '--stdio' in sys.argv and (state/'no-port').exists():sys.exit(1)
 login='Basic '+base64.b64encode(('opencode:'+os.environ['OPENCODE_SERVER_PASSWORD']).encode()).decode()
 config=json.loads((Path(os.environ['OPENCODE_CONFIG_DIR'])/'opencode.json').read_text())
 model_url=config['providers']['fixture']['settings']['baseURL']+'/chat/completions'
 policies=json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT','{}')).get('policies',[])
-for name in config.get('mcp',{}).get('servers',{}):
- rules=[r for r in policies if r['action']=='mcp.use' and fnmatch.fnmatchcase(name,r['resource'])]
- if not rules or rules[-1]['effect']=='allow':(state/f'started-{port}-{name}').write_text('')
 web=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 servers,sessions,listeners={},{},[]
 def post(url,body,headers={}):
@@ -53,6 +51,7 @@ def turn(session,text):
   for q in listeners:q.put(event)
  session['turns']+=1;message=f'msg_{session["turns"]}'
  send('session.execution.started')
+ if 'silence' in text:return
  if 'crash' in text:time.sleep(.3);os._exit(1)
  tools=offered(session);messages=session['messages'];messages.append({'role':'user','content':text});answer=ask(session,messages,tools)
  for call in answer.get('tool_calls',[]):
@@ -102,4 +101,10 @@ class Server(ThreadingHTTPServer):
  def handle_error(self,*_):pass
 # A forgotten copy ends by itself.
 threading.Timer(60,lambda:os._exit(3)).start()
-Server(('127.0.0.1',port),Handler).serve_forever()
+server=Server(('127.0.0.1',port),Handler);port=server.server_port
+for name in config.get('mcp',{}).get('servers',{}):
+ rules=[r for r in policies if r['action']=='mcp.use' and fnmatch.fnmatchcase(name,r['resource'])]
+ if not rules or rules[-1]['effect']=='allow':(state/f'started-{port}-{name}').write_text('')
+(state/f'argv-{port}').write_text(json.dumps(sys.argv))
+if '--stdio' in sys.argv:print('a plugin says hello');print(json.dumps({'url':f'http://127.0.0.1:{port}'}),flush=True)
+server.serve_forever()

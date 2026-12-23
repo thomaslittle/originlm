@@ -15,7 +15,7 @@ use axum::{
 use originlm_adapters::opencode::v2_service;
 use originlm_contracts::*;
 use originlm_discovery::ProfileScope;
-use originlm_runtime::{Agent, Runtime};
+use originlm_runtime::{Agent, BoxFuture, Runtime, TurnContext};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -540,6 +540,79 @@ async fn a_stopped_chat_that_is_closed_leaves_the_list() {
     }
 }
 
+/// Drops every turn in the middle, as a caller that goes away does.
+struct Impatient(Box<dyn Agent>);
+impl Agent for Impatient {
+    fn turn<'a>(
+        &'a mut self,
+        prompt: String,
+        options: BTreeMap<String, Value>,
+        context: TurnContext,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let turn = self.0.turn(prompt, options, context);
+            let ended = tokio::time::timeout(Duration::from_millis(500), turn).await;
+            assert!(ended.is_err(), "the turn must still have been going on");
+            Ok(())
+        })
+    }
+    fn close(&mut self) -> BoxFuture<'_, ()> {
+        self.0.close()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_dropped_in_the_middle_does_not_keep_the_server() {
+    let world = World::new(python()).await;
+    let idle = Duration::from_millis(700);
+    let agent = world.open_idle(Some("one"), false, idle).await.unwrap();
+    let chat = Chat::new(Box::new(Impatient(agent)));
+    chat.say("silence").await;
+    let servers = own_servers(&world);
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    ends(servers[0].0).await;
+    chat.close().await;
+}
+
+/// Messages that come just as the server is being stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_server_is_left_when_a_message_meets_the_stop() {
+    let world = World::new(python()).await;
+    let idle = Duration::from_millis(40);
+    let chat = Chat::new(world.open_idle(Some("one"), false, idle).await.unwrap());
+    for pause in [36, 38, 39, 40, 41, 42, 44] {
+        chat.say(&format!("mark:{pause}")).await;
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
+    chat.close().await;
+    let state = World::scope(world.root.path()).state_home;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !chats(&state).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the chat must leave the person's list");
+    let servers = own_servers(&world);
+    assert!(servers.len() > 1, "{servers:?}");
+    for (port, _) in servers {
+        ends(port).await;
+    }
+}
+
+/// OpenCode 2.6.4 ends with exit code 1 when it cannot have its port.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_a_port_gets_no_secret_of_the_app() {
+    let world = World::new(python()).await;
+    let state = World::scope(world.root.path()).state_home;
+    std::fs::write(state.join("no-port"), "").unwrap();
+    let error = world.open(Some("one"), false).await.err().unwrap();
+    assert_eq!(error.code, ErrorCode::ProviderUnavailable);
+    assert_eq!(error.message, "OpenCode server exited during startup");
+    assert_eq!(*world.seen.met.lock().unwrap(), 0);
+    assert!(own_servers(&world).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_with_native_tools_keeps_its_server() {
     let world = World::new(python()).await;
@@ -699,7 +772,7 @@ async fn the_server_of_a_chat_ends_with_it_and_shows_no_secret() {
         [
             "--stdio".to_owned(),
             "--hostname=127.0.0.1".into(),
-            format!("--port={port}")
+            "--port=0".into(),
         ]
     );
     let titles: Vec<Value> = chats(&state)

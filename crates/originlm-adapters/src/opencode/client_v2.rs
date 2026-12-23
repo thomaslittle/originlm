@@ -131,6 +131,10 @@ impl Client {
     pub(super) fn move_to(&mut self, endpoint: Endpoint) {
         self.endpoint = endpoint;
     }
+    /// There is still a conversation to go on with.
+    pub(super) fn is_open(&self) -> bool {
+        self.id.is_some()
+    }
     /// Ends the use of the conversation; the caller removes it.
     pub(super) fn leave(&mut self) -> Option<String> {
         self.closing = true;
