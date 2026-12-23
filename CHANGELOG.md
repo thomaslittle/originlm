@@ -13,6 +13,7 @@ In the versions named, a tool could run, or be reached, without the app or the p
 - **OpenCode 2 text sessions forbid every tool first.** In alpha.26 to alpha.30 tools were forbidden one by one by name, so tools that newer OpenCode versions added were offered to the model and could run.
 - **Codex with `native_policy` and `reviewRequests` asks the app.** In every version up to alpha.30 commands ran and files were changed without asking. Codex's offer to remember a command is never accepted.
 - **Claude Code with `native_policy` and `reviewRequests` asks the app.** In every version up to alpha.30, if the person's own Claude settings bypassed permissions, Claude Code never asked. Such a session now runs in Claude Code's default mode; the person's own allow rules still apply.
+- **Dependencies with security notices are updated** in what ships: rustls-webpki 0.103.16 and webpki-roots 1.0.10 (certificates of a distrusted authority were accepted), serde_json 1.0.157 and url 2.5.9 (crashes on crafted input). Withdrawn versions of serde and pin-project-lite are replaced. `chrono` is still used and is reported as unmaintained.
 
 No client asks before what it regards as only reading.
 
