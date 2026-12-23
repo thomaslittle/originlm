@@ -16,6 +16,12 @@ fn invalid() -> DomainError {
         "OpenCode 2 returned an invalid text session event",
     )
 }
+fn stopped() -> DomainError {
+    DomainError::new(
+        ErrorCode::ProviderUnavailable,
+        "OpenCode stopped before the answer was complete",
+    )
+}
 fn safe_id(value: &Value) -> Result<String> {
     value
         .as_str()
@@ -185,9 +191,9 @@ impl Client {
         let mut calls: BTreeMap<String, String> = BTreeMap::new();
         loop {
             let line=tokio::select! {
-                line=tokio::time::timeout(Duration::from_secs(45),stream.line())=>line.map_err(|_|DomainError::new(ErrorCode::Timeout,"OpenCode 2 event stream was silent"))??,
+                line=tokio::time::timeout(Duration::from_secs(45),stream.line())=>line.map_err(|_|DomainError::new(ErrorCode::Timeout,"OpenCode 2 event stream was silent"))?.map_err(|error|if error.code==ErrorCode::ProviderUnavailable{stopped()}else{error})?,
                 _=cx.cancelled()=>return Err(DomainError::new(ErrorCode::Cancelled,"Session cancelled")),
-            }.ok_or_else(invalid)?;
+            }.ok_or_else(stopped)?;
             if let Some(part) = line.strip_prefix("data:") {
                 if !data.is_empty() {
                     data.push('\n');

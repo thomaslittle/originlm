@@ -6,7 +6,7 @@ process is offered every tool server of that process, a session's rules decide
 with the last one that matches, and `--stdio` ends the process when its input
 closes. The model and the tools are the test's own HTTP servers.
 """
-import base64,fnmatch,json,os,queue,sys,threading,urllib.request
+import base64,fnmatch,json,os,queue,sys,threading,time,urllib.request
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 port=next(int(a.split('=')[1]) for a in sys.argv if a.startswith('--port='))
@@ -26,7 +26,7 @@ def status(server):
  except OSError:return 'failed'
 def offered(session):
  names={f'{alias}_{tool["name"]}':(server,tool['name']) for alias,server in servers.items() for tool in rpc(server,'tools/list')['tools']}
- names['shell']=None
+ names['shell']=names['opencode_session_prompt']=None
  def allowed(name):
   rules=[r for r in session['permissions'] if fnmatch.fnmatchcase(name,r['action'])]
   return bool(rules) and rules[-1]['effect']=='allow'
@@ -42,6 +42,7 @@ def turn(session,text):
   for q in listeners:q.put(event)
  session['turns']+=1;message=f'msg_{session["turns"]}'
  send('session.execution.started')
+ if 'crash' in text:time.sleep(.3);os._exit(1)
  tools=offered(session);messages=[{'role':'user','content':text}];answer=ask(session,messages,tools)
  for call in answer.get('tool_calls',[]):
   name=call['function']['name'];ids={'assistantMessageID':message,'id':call['id']}

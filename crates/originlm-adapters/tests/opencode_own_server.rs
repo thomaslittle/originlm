@@ -347,6 +347,11 @@ impl Chat {
     }
     /// Runs a turn to its end and returns every event so far.
     async fn say(&self, prompt: &str) -> String {
+        let (state, events) = self.turn(prompt).await;
+        assert_eq!(state, SessionState::Completed, "{prompt}: {events}");
+        events
+    }
+    async fn turn(&self, prompt: &str) -> (SessionState, String) {
         self.runtime
             .start("owner", &self.id, prompt.into(), prompt.into())
             .await
@@ -363,12 +368,8 @@ impl Chat {
             .events("owner", None, None)
             .unwrap()
             .to_string();
-        assert_eq!(
-            self.runtime.get("owner", &self.id).unwrap().state,
-            SessionState::Completed,
-            "{prompt}: {events}"
-        );
-        events
+        let state = self.runtime.get("owner", &self.id).unwrap().state;
+        (state, events)
     }
     async fn close(self) {
         self.runtime.close("owner", &self.id).await.unwrap();
@@ -459,6 +460,48 @@ fn python() -> PathBuf {
                 PathBuf::from("/usr/bin/python3")
             }
         })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn native_tools_beside_app_tools_cannot_act_through_another_chat() {
+    let world = World::new(python()).await;
+    let chat = Chat::new(world.open(Some("one"), true).await.unwrap());
+    chat.say("mark:native").await;
+    let offered = world.offered("native");
+    assert!(offered.contains(&"shell".to_owned()), "{offered:?}");
+    assert!(offered.contains(&"originlm_one_look".to_owned()));
+    // OpenCode would let it prompt any chat it knows the id of.
+    assert!(!offered.contains(&"opencode_session_prompt".to_owned()));
+    chat.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
+    let world = World::new(python()).await;
+    let (one, two) = tokio::join!(
+        world.open(Some("one"), false),
+        world.open(Some("two"), false)
+    );
+    let (one, two) = (Chat::new(one.unwrap()), Chat::new(two.unwrap()));
+    let (state, events) = one.turn("crash").await;
+    assert_eq!(state, SessionState::Error, "{events}");
+    assert!(
+        events.contains("OpenCode stopped before the answer was complete"),
+        "{events}"
+    );
+    two.say("mark:other call:originlm_two_look").await;
+    // The next chat of the same app gets a server of its own again.
+    let next = Chat::new(world.open(Some("one"), false).await.unwrap());
+    next.say("mark:next call:originlm_one_look").await;
+    assert_eq!(*world.seen.ran.lock().unwrap(), ["two/look", "one/look"]);
+    let servers = own_servers(&world);
+    assert_eq!(servers.len(), 3, "{servers:?}");
+    two.close().await;
+    next.close().await;
+    drop(one);
+    for (port, _) in servers {
+        ends(port).await;
+    }
 }
 
 /// The ports and command lines of the servers started for chats.

@@ -315,6 +315,12 @@ fn session_permissions(servers: &[HostMcpServer], allow_native_tools: bool) -> R
     } else {
         vec![rule("*", "deny")]
     };
+    if !servers.is_empty() {
+        // With these a chat makes others act: it can prompt another app's chat,
+        // or make a session that this app's list of tools does not bind.
+        permissions.push(rule("opencode_session_*", "deny"));
+        permissions.push(rule("automation_*", "deny"));
+    }
     for server in servers {
         for tool in &server.allowed_tools {
             permissions.push(rule(&mcp_tool_action(server, tool)?, "allow"));
@@ -838,6 +844,19 @@ mod tests {
         let native = session_permissions(&[], true).unwrap();
         assert!(allowed(&native, "shell"));
         assert!(!allowed(&native, "originlm_twinhaus_home_read"));
+    }
+
+    #[test]
+    fn a_chat_with_app_tools_cannot_act_through_another_session() {
+        let own = session_permissions(&[host_mcp()], true).unwrap();
+        for tool in [
+            "opencode_session_prompt",
+            "opencode_session_create",
+            "automation_create",
+        ] {
+            assert!(!allowed(&own, tool), "{tool}");
+        }
+        assert!(allowed(&own, "shell"));
     }
 
     #[test]
