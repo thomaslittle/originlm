@@ -310,29 +310,39 @@ async fn the_refusal_names_what_an_older_helper_left_and_leaves_it_there() {
 }
 
 #[tokio::test]
-async fn permission_to_write_in_the_workspace_does_not_open_every_tool() {
+async fn what_opencode_cannot_keep_to_is_refused_before_any_request() {
     let dir = tempfile::tempdir().unwrap();
     let (url, requests) = service_with(&[]).await;
     write_descriptor(dir.path(), &url);
-    let error = opencode::open_session(
-        &dir.path().join("no-such-opencode"),
-        Some(&scope(dir.path())),
-        model(),
-        "opencode".into(),
-        dir.path().to_owned(),
-        false,
-        None,
-        &[],
-        OwnTools::WorkspaceWrite,
-    )
-    .await
-    .err()
-    .expect("workspace_write must be refused");
-    assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
-    assert_eq!(
-        error.message,
-        "OpenCode cannot be limited to changing files in this folder yet"
-    );
+    for (own_tools, message) in [
+        (
+            OwnTools::WorkspaceWrite,
+            "OpenCode cannot be limited to changing files in this folder yet",
+        ),
+        (
+            OwnTools::Reviewed,
+            "OpenCode cannot ask this app before it uses a tool yet",
+        ),
+    ] {
+        // Refused before the version is read, so for OpenCode 1 and 2 alike;
+        // this executable does not exist and would fail with another code.
+        let error = opencode::open_session(
+            &dir.path().join("no-such-opencode"),
+            Some(&scope(dir.path())),
+            model(),
+            "opencode".into(),
+            dir.path().to_owned(),
+            false,
+            None,
+            &[],
+            own_tools,
+        )
+        .await
+        .err()
+        .expect("the session must be refused");
+        assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
+        assert_eq!(error.message, message);
+    }
     assert!(requests.lock().unwrap().is_empty());
 }
 

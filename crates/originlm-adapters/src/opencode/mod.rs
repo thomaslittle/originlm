@@ -71,6 +71,10 @@ pub enum OwnTools {
     /// Change files in the workspace and nothing else. OpenCode cannot be held
     /// to that yet, so such a session is refused and not given everything.
     WorkspaceWrite,
+    /// `reviewRequests`: the app decides about each request. OpenCode's
+    /// requests do not reach the app yet, so such a session is refused, in
+    /// every permission mode.
+    Reviewed,
     /// The separately granted `native_policy`: every tool OpenCode has.
     Everything,
 }
@@ -89,13 +93,17 @@ pub async fn open_session(
     host_mcp_servers: &[HostMcpServer],
     own_tools: OwnTools,
 ) -> Result<Box<dyn Agent>> {
-    if own_tools == OwnTools::WorkspaceWrite {
-        return Err(DomainError::new(
-            ErrorCode::CapabilityUnsupported,
-            "OpenCode cannot be limited to changing files in this folder yet",
-        ));
-    }
-    let allow_native_tools = own_tools == OwnTools::Everything;
+    let refused = |message: &str| Err(DomainError::new(ErrorCode::CapabilityUnsupported, message));
+    let allow_native_tools = match own_tools {
+        OwnTools::Forbidden => false,
+        OwnTools::Everything => true,
+        OwnTools::WorkspaceWrite => {
+            return refused("OpenCode cannot be limited to changing files in this folder yet");
+        }
+        OwnTools::Reviewed => {
+            return refused("OpenCode cannot ask this app before it uses a tool yet");
+        }
+    };
     // The discovered command can be an npm/PowerShell shim. Execution must use
     // the native binary for the version probe and the session transport; the
     // bounded process layer refuses wrappers by design.
