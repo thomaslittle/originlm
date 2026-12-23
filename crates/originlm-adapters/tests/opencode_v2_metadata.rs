@@ -1,9 +1,10 @@
 //! OpenCode 2 metadata fixtures; no installed client or credential is used.
 use axum::{Json, Router, extract::State, routing::get};
 use originlm_adapters::opencode::v2_service;
-use originlm_contracts::AuthState;
+use originlm_contracts::{AuthState, ErrorCode, HostMcpServer, Model, Observation};
 use originlm_discovery::ProfileScope;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 struct Fixture {
@@ -61,10 +62,6 @@ async fn server_with_go(
             get(|State(s): State<Fixture>| async move {
                 Json(json!({"data":s.limits}))
             }),
-        )
-        .route(
-            "/api/experimental/mcp/{alias}",
-            get(|| async { axum::http::StatusCode::NOT_FOUND }),
         )
         .with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -213,4 +210,109 @@ async fn no_connection_remains_unknown() {
     .unwrap();
     assert!(metadata.auth.value().is_none());
     server.abort();
+}
+
+fn app_tools() -> HostMcpServer {
+    HostMcpServer {
+        name: "fixture".into(),
+        url: "http://127.0.0.1:7000/mcp".into(),
+        bearer_token: "token".repeat(8),
+        allowed_tools: vec!["look".into()],
+    }
+}
+
+fn model() -> Model {
+    Model {
+        id: "model".into(),
+        route_id: "route".into(),
+        native_id: "native".into(),
+        name: "Native".into(),
+        revision: "r".into(),
+        is_default: true,
+        capabilities: vec![],
+        options: vec![],
+        context_window: Observation::unknown("fixture"),
+    }
+}
+
+/// The person's service with these tool servers in the folder; it keeps every
+/// request it receives.
+async fn service_with(names: &[&str]) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let listed: Vec<Value> = names
+        .iter()
+        .map(|name| json!({"name":name,"status":{"status":"connected"}}))
+        .collect();
+    let kept = requests.clone();
+    let app = Router::new().fallback(move |request: axum::extract::Request| {
+        let (kept, listed) = (kept.clone(), listed.clone());
+        async move {
+            kept.lock()
+                .unwrap()
+                .push(format!("{} {}", request.method(), request.uri().path()));
+            Json(json!({"data": listed}))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, requests)
+}
+
+async fn refusal(root: &std::path::Path, native_tools: bool) -> originlm_contracts::DomainError {
+    v2_service::open_session(
+        &root.join("no-such-opencode"),
+        Some(&scope(root)),
+        model(),
+        "opencode".into(),
+        root.to_owned(),
+        &[app_tools()],
+        native_tools,
+    )
+    .await
+    .err()
+    .expect("a session with app tools must be refused")
+}
+
+#[tokio::test]
+async fn a_session_with_app_tools_is_refused_and_adds_nothing_to_the_persons_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, requests) = service_with(&["their_own", "originlm_fixture_two"]).await;
+    write_descriptor(dir.path(), &url);
+    for native_tools in [false, true] {
+        let error = refusal(dir.path(), native_tools).await;
+        assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
+        assert_eq!(
+            error.message,
+            "OpenCode cannot keep this app's tools to this chat yet"
+        );
+    }
+    // One read each: no tool server added or removed, no session opened.
+    assert_eq!(*requests.lock().unwrap(), ["GET /api/mcp", "GET /api/mcp"]);
+}
+
+#[tokio::test]
+async fn the_refusal_names_what_an_older_helper_left_and_leaves_it_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, requests) = service_with(&["their_own", "originlm_fixture", "originlm_other"]).await;
+    write_descriptor(dir.path(), &url);
+    let error = refusal(dir.path(), false).await;
+    assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
+    assert!(error.message.contains("added originlm_fixture to OpenCode"));
+    assert!(
+        error
+            .message
+            .contains("restart the OpenCode background service")
+    );
+    assert!(!error.message.contains("their_own"));
+    assert!(!error.message.contains("originlm_other"));
+    assert_eq!(*requests.lock().unwrap(), ["GET /api/mcp"]);
+}
+
+#[tokio::test]
+async fn a_refusal_never_starts_the_persons_service() {
+    let dir = tempfile::tempdir().unwrap();
+    // No descriptor and no executable: a start would fail with another code.
+    let error = refusal(dir.path(), false).await;
+    assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
 }

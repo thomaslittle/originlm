@@ -28,6 +28,8 @@ const MAX_DESCRIPTOR: u64 = 8 * 1024;
 /// Starting the owner's own background service is bounded; a healthy service
 /// answers immediately and the CLI is idempotent.
 const SERVICE_START: Duration = Duration::from_secs(20);
+/// A refusal waits no longer than this for the names an older helper left.
+const LEFTOVER_READ: Duration = Duration::from_secs(3);
 
 fn unavailable(reason: &str) -> DomainError {
     DomainError::new(ErrorCode::ProviderUnavailable, reason)
@@ -300,101 +302,85 @@ fn mcp_tool_action(server: &HostMcpServer, tool: &str) -> Result<String> {
     Ok(format!("{}_{}", mcp_alias(server)?, tool))
 }
 
+/// The tool rules of one session. OpenCode applies the last rule that matches,
+/// so everything is forbidden first and only the app's own listed tools are
+/// allowed after it: a tool that a later OpenCode adds stays forbidden without
+/// a change here. With the native-tools grant everything is allowed except the
+/// tools of apps, which an older helper may have left on the person's service.
 fn session_permissions(servers: &[HostMcpServer], allow_native_tools: bool) -> Result<Value> {
-    if allow_native_tools {
-        return Ok(serde_json::json!([
-            {"action": "*", "resource": "*", "effect": "allow"}
-        ]));
-    }
-    // Native OpenCode tools stay denied. MCP tools are allowed explicitly and
-    // carry their own host-side `allowed_tools` filter.
-    let mut permissions = Vec::new();
-    for action in [
-        "read",
-        "edit",
-        "glob",
-        "grep",
-        "shell",
-        "subagent",
-        "skill",
-        "question",
-        "webfetch",
-        "websearch",
-        "todowrite",
-        "external_directory",
-        "execute",
-        "opencode_list_mcp_resources",
-        "opencode_read_mcp_resource",
-        "experimental_image_generate",
-    ] {
-        permissions.push(serde_json::json!({
-            "action": action,
-            "resource": "*",
-            "effect": "deny"
-        }));
-    }
+    let rule = |action: &str, effect: &str| serde_json::json!({"action": action, "resource": "*", "effect": effect});
+    let mut permissions = if allow_native_tools {
+        vec![rule("*", "allow"), rule("originlm_*", "deny")]
+    } else {
+        vec![rule("*", "deny")]
+    };
     for server in servers {
         for tool in &server.allowed_tools {
-            permissions.push(serde_json::json!({
-                "action": mcp_tool_action(server, tool)?,
-                "resource": "*",
-                "effect": "allow"
-            }));
+            permissions.push(rule(&mcp_tool_action(server, tool)?, "allow"));
         }
     }
     Ok(Value::Array(permissions))
 }
 
-async fn attach_mcp(
-    endpoint: &Endpoint,
+/// Which of this app's own server names are present in this folder on the
+/// person's service. Only reads, and never starts a service: a name found here
+/// was added by an older helper, which may still be using it, so it is named to
+/// the person and not removed.
+async fn left_by_older_helper(
+    scope: Option<&ProfileScope>,
     directory: &str,
     servers: &[HostMcpServer],
 ) -> Result<Vec<String>> {
-    let mut attached = Vec::new();
+    let (url, password) = service(scope)?;
+    let endpoint = Endpoint::new(
+        &format!("{url}/"),
+        Authentication::Basic("opencode".into(), password),
+        true,
+    )?;
+    let listed = tokio::time::timeout(
+        LEFTOVER_READ,
+        endpoint.json_query("api/mcp", &[("location[directory]", directory)], None),
+    )
+    .await
+    .map_err(|_| unavailable("OpenCode 2 tool servers could not be read"))??;
+    let mut found = Vec::new();
     for server in servers {
-        let alias = match mcp_alias(server) {
-            Ok(alias) => alias,
-            Err(error) => {
-                detach_mcp(endpoint, directory, &attached).await;
-                return Err(error);
-            }
-        };
-        let config = serde_json::json!({
-            "config": {
-                "type": "remote",
-                "url": server.url,
-                "headers": {"Authorization": format!("Bearer {}", server.bearer_token)},
-                "oauth": false,
-                "codemode": false,
-            }
-        });
-        let path = format!("api/experimental/mcp/{alias}");
-        if let Err(error) = endpoint
-            .put(&path, &[("location[directory]", directory)], config)
-            .await
+        let alias = mcp_alias(server)?;
+        if listed["data"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|entry| entry["name"] == alias.as_str()))
         {
-            detach_mcp(endpoint, directory, &attached).await;
-            return Err(error);
+            found.push(alias);
         }
-        attached.push(alias);
     }
-    Ok(attached)
+    Ok(found)
 }
 
-async fn detach_mcp(endpoint: &Endpoint, directory: &str, attached: &[String]) {
-    for name in attached {
-        let path = format!("api/experimental/mcp/{name}");
-        let _ = endpoint
-            .delete(&path, &[("location[directory]", directory)])
-            .await;
+/// OpenCode 2 offers a tool server to every session in the same folder of one
+/// service, those of other apps and of the person included. Until a session
+/// with app tools has a server of its own, it is refused.
+async fn refuse_app_tools(
+    scope: Option<&ProfileScope>,
+    directory: &str,
+    servers: &[HostMcpServer],
+) -> DomainError {
+    let mut message = String::from("OpenCode cannot keep this app's tools to this chat yet");
+    let left = left_by_older_helper(scope, directory, servers)
+        .await
+        .unwrap_or_default();
+    if !left.is_empty() {
+        message.push_str(&format!(
+            ". An older OriginLM helper added {} to OpenCode in this folder; restart the OpenCode background service to remove it",
+            left.join(", ")
+        ));
     }
+    DomainError::new(ErrorCode::CapabilityUnsupported, message)
 }
 
 /// Open a session on the installed OpenCode 2 service. Starts the owner's own
 /// background service only when its descriptor is missing or stale; the service
-/// supplies its own credentials. Host MCP servers are registered on that
-/// service for this workspace and removed when the session closes.
-#[allow(clippy::too_many_arguments)]
+/// supplies its own credentials. Nothing is ever added to that service: a
+/// session with app tools is refused.
 pub async fn open_session(
     executable: &Path,
     scope: Option<&ProfileScope>,
@@ -409,6 +395,10 @@ pub async fn open_session(
         .filter(|_| workspace.is_absolute())
         .ok_or_else(|| denied("OpenCode workspace is invalid"))?
         .to_owned();
+    let permissions = session_permissions(host_mcp_servers, allow_native_tools)?;
+    if !host_mcp_servers.is_empty() {
+        return Err(refuse_app_tools(scope, &directory, host_mcp_servers).await);
+    }
     let (url, password) = match service(scope) {
         Ok(value) => value,
         Err(_) => {
@@ -421,30 +411,7 @@ pub async fn open_session(
         Authentication::Basic("opencode".into(), password),
         true,
     )?;
-    let attached = attach_mcp(&endpoint, &directory, host_mcp_servers).await?;
-    let permissions = match session_permissions(host_mcp_servers, allow_native_tools) {
-        Ok(permissions) => permissions,
-        Err(error) => {
-            detach_mcp(&endpoint, &directory, &attached).await;
-            return Err(error);
-        }
-    };
-    match super::client_v2::open(
-        endpoint.clone(),
-        model,
-        provider,
-        permissions,
-        attached.clone(),
-        directory.clone(),
-    )
-    .await
-    {
-        Ok(agent) => Ok(agent),
-        Err(error) => {
-            detach_mcp(&endpoint, &directory, &attached).await;
-            Err(error)
-        }
-    }
+    super::client_v2::open(endpoint, model, provider, permissions, directory).await
 }
 
 /// Probe the installed OpenCode 2 service, starting the owner's own background
@@ -718,37 +685,51 @@ mod tests {
         }
     }
 
-    #[test]
-    fn host_mcp_permissions_allow_only_declared_server_tools() {
-        let permissions = session_permissions(&[host_mcp()], false).unwrap();
-        let actions: Vec<&str> = permissions
+    /// OpenCode's own rule: the last rule that matches decides.
+    fn allowed(permissions: &serde_json::Value, tool: &str) -> bool {
+        permissions
             .as_array()
             .unwrap()
             .iter()
-            .map(|rule| rule["action"].as_str().unwrap())
-            .collect();
-        assert!(actions.contains(&"originlm_twinhaus_home_apply"));
-        assert!(actions.contains(&"originlm_twinhaus_home_read"));
-        assert!(actions.contains(&"read")); // native read is explicitly denied
-        assert!(!actions.contains(&"*"));
-        let read = permissions
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|rule| rule["action"] == "read")
-            .unwrap();
-        assert_eq!(read["effect"], "deny");
+            .rfind(|rule| {
+                assert_eq!(rule["resource"], "*");
+                let action = rule["action"].as_str().unwrap();
+                action
+                    .strip_suffix('*')
+                    .map_or(action == tool, |start| tool.starts_with(start))
+            })
+            .is_some_and(|rule| rule["effect"] == "allow")
     }
 
     #[test]
-    fn native_policy_allows_native_and_mcp_tools() {
-        let permissions = session_permissions(&[host_mcp()], true).unwrap();
-        assert_eq!(
-            permissions,
-            serde_json::json!([
-                {"action":"*","resource":"*","effect":"allow"}
-            ])
-        );
+    fn a_tool_nobody_knows_yet_is_forbidden() {
+        let text_only = session_permissions(&[], false).unwrap();
+        let with_app = session_permissions(&[host_mcp()], false).unwrap();
+        for tool in [
+            "a_tool_invented_by_a_later_opencode",
+            // Offered by OpenCode 2.6.4 while tools were forbidden by name.
+            "opencode_session_create",
+            "automation_create",
+            "generate_image",
+            "read",
+            "shell",
+            // Another app's tool, and one this app did not list.
+            "originlm_other_home_read",
+            "originlm_twinhaus_home_delete",
+        ] {
+            assert!(!allowed(&text_only, tool), "text only: {tool}");
+            assert!(!allowed(&with_app, tool), "with app tools: {tool}");
+        }
+        assert!(!allowed(&text_only, "originlm_twinhaus_home_read"));
+        assert!(allowed(&with_app, "originlm_twinhaus_home_read"));
+        assert!(allowed(&with_app, "originlm_twinhaus_home_apply"));
+    }
+
+    #[test]
+    fn native_tools_do_not_include_the_tools_of_apps() {
+        let native = session_permissions(&[], true).unwrap();
+        assert!(allowed(&native, "shell"));
+        assert!(!allowed(&native, "originlm_twinhaus_home_read"));
     }
 
     #[test]

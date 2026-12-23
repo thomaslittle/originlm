@@ -29,16 +29,12 @@ fn safe_id(value: &Value) -> Result<String> {
         .ok_or_else(invalid)
 }
 /// Open an explicitly supplied endpoint; does not discover credentials or spawn.
-/// Persistent resume and image input are deliberately unadvertised. `mcp_names`
-/// are host MCP servers already attached to this location; they are detached
-/// when the session closes.
-#[allow(clippy::too_many_arguments)]
+/// Persistent resume and image input are deliberately unadvertised.
 pub async fn open(
     endpoint: Endpoint,
     model: Model,
     provider: String,
     permissions: Value,
-    mcp_names: Vec<String>,
     directory: String,
 ) -> Result<Box<dyn Agent>> {
     let selected = json!({"providerID":provider,"id":model.native_id});
@@ -73,8 +69,6 @@ pub async fn open(
         closing: false,
         seen_messages: BTreeSet::new(),
         last_durable_sequence: None,
-        mcp_names,
-        directory,
     }))
 }
 struct Client {
@@ -87,8 +81,6 @@ struct Client {
     closing: bool,
     seen_messages: BTreeSet<String>,
     last_durable_sequence: Option<u64>,
-    mcp_names: Vec<String>,
-    directory: String,
 }
 #[derive(Default)]
 struct Block {
@@ -396,15 +388,6 @@ impl Agent for Client {
                     .await?;
                 // A failed or dropped DELETE future must retain retry ownership.
                 self.id = None;
-            }
-            for name in std::mem::take(&mut self.mcp_names) {
-                let _ = self
-                    .endpoint
-                    .delete(
-                        &format!("api/experimental/mcp/{name}"),
-                        &[("location[directory]", self.directory.as_str())],
-                    )
-                    .await;
             }
             Ok(())
         })
