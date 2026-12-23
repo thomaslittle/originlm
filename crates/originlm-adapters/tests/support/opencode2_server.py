@@ -1,0 +1,92 @@
+"""A small copy of `opencode serve` (OpenCode 2), as far as tool servers go.
+
+The test starts Python in a folder where this file is called `serve`, so the
+command line is the real one. As in the real program every session in one
+process is offered every tool server of that process, a session's rules decide
+with the last one that matches, and `--stdio` ends the process when its input
+closes. The model and the tools are the test's own HTTP servers.
+"""
+import base64,fnmatch,json,os,queue,sys,threading,urllib.request
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path
+port=next(int(a.split('=')[1]) for a in sys.argv if a.startswith('--port='))
+state=Path(os.environ['XDG_STATE_HOME'])
+(state/f'argv-{port}').write_text(json.dumps(sys.argv))
+login='Basic '+base64.b64encode(('opencode:'+os.environ['OPENCODE_SERVER_PASSWORD']).encode()).decode()
+config=json.loads((Path(os.environ['XDG_CONFIG_HOME'])/'opencode/opencode.json').read_text())
+model_url=config['providers']['fixture']['settings']['baseURL']+'/chat/completions'
+web=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+servers,sessions,listeners={},{},[]
+def post(url,body,headers={}):
+ return web.open(urllib.request.Request(url,json.dumps(body).encode(),{'content-type':'application/json',**headers}),timeout=10).read().decode()
+def rpc(server,method,params={}):
+ return json.loads(post(server['url'],{'jsonrpc':'2.0','id':1,'method':method,'params':params},server['headers']))['result']
+def status(server):
+ try:rpc(server,'tools/list');return 'connected'
+ except OSError:return 'failed'
+def offered(session):
+ names={f'{alias}_{tool["name"]}':(server,tool['name']) for alias,server in servers.items() for tool in rpc(server,'tools/list')['tools']}
+ names['shell']=None
+ def allowed(name):
+  rules=[r for r in session['permissions'] if fnmatch.fnmatchcase(name,r['action'])]
+  return bool(rules) and rules[-1]['effect']=='allow'
+ return {name:tool for name,tool in names.items() if allowed(name)}
+def ask(session,messages,tools):
+ text=post(model_url,{'messages':messages,'tools':[{'type':'function','function':{'name':n}} for n in tools]})
+ return json.loads(text.split('data: ')[1])['choices'][0]['delta']
+def turn(session,text):
+ def send(kind,durable=True,**data):
+  event={'type':kind,'data':{'sessionID':session['id'],**data}}
+  if durable:
+   session['seq']+=1;event['durable']={'aggregateID':session['id'],'seq':session['seq'],'version':1}
+  for q in listeners:q.put(event)
+ session['turns']+=1;message=f'msg_{session["turns"]}'
+ send('session.execution.started')
+ tools=offered(session);messages=[{'role':'user','content':text}];answer=ask(session,messages,tools)
+ for call in answer.get('tool_calls',[]):
+  name=call['function']['name'];ids={'assistantMessageID':message,'id':call['id']}
+  send('session.tool.input.started',name=name,**ids);send('session.tool.called',input={},executed=False,**ids)
+  if tools.get(name):
+   result=rpc(tools[name][0],'tools/call',{'name':tools[name][1],'arguments':{}})['content'][0]['text'];send('session.tool.success',content=[],executed=False,**ids)
+  else:
+   result=f'No tool named "{name}" is currently available.';send('session.tool.failed',error={'type':'tool.execution','message':result},executed=False,**ids)
+  messages.append({'role':'tool','content':result});message+='b';answer=ask(session,messages,tools)
+ send('session.text.started',assistantMessageID=message,ordinal=0)
+ send('session.text.ended',assistantMessageID=message,ordinal=0,text=answer['content'])
+ send('session.execution.succeeded')
+class Handler(BaseHTTPRequestHandler):
+ protocol_version='HTTP/1.1'
+ def log_message(self,*_):pass
+ def reply(self,data=None,code=200):
+  body=b'' if data is None else json.dumps({'data':data}).encode()
+  self.send_response(204 if data is None and code==200 else code);self.send_header('content-type','application/json');self.send_header('content-length',str(len(body)));self.end_headers();self.wfile.write(body)
+ def handle_any(self):
+  raw=self.rfile.read(int(self.headers.get('content-length') or 0));body=json.loads(raw) if raw else {}
+  path=self.path.split('?')[0];step=path.split('/')
+  if self.headers.get('authorization')!=login:return self.reply({},401)
+  route=(self.command,path)
+  if route==('GET','/api/provider'):return self.reply([])
+  if route==('GET','/api/model'):return self.reply([{'id':'m','providerID':'fixture'}])
+  if route==('GET','/api/mcp'):return self.reply([{'name':n,'status':{'status':status(s)}} for n,s in servers.items()])
+  if self.command=='PUT' and path.startswith('/api/experimental/mcp/'):servers[step[-1]]=body['config'];return self.reply()
+  if route==('POST','/api/session'):
+   session={'id':f'ses_{port}_{len(sessions)}','seq':0,'turns':0,**body};sessions[session['id']]=session
+   (state/f'chat-{session["id"]}').write_text(session['title']);return self.reply(session)
+  if route==('GET','/api/event'):
+   mine=queue.Queue();listeners.append(mine);self.send_response(200);self.send_header('content-type','text/event-stream');self.send_header('connection','close');self.end_headers();self.wfile.flush()
+   while True:self.wfile.write(f'data: {json.dumps(mine.get())}\n\n'.encode());self.wfile.flush()
+  session=sessions[step[3]]
+  if self.command=='DELETE':(state/f'chat-{session["id"]}').unlink();return self.reply()
+  if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text']),daemon=True).start();return self.reply({'sessionID':session['id']})
+  self.reply({})
+ do_GET=do_POST=do_PUT=do_DELETE=handle_any
+def watch():
+ while sys.stdin.buffer.read(1):pass
+ os._exit(0)
+if '--stdio' in sys.argv:threading.Thread(target=watch,daemon=True).start()
+class Server(ThreadingHTTPServer):
+ daemon_threads=True
+ def handle_error(self,*_):pass
+# A forgotten copy ends by itself.
+threading.Timer(60,lambda:os._exit(3)).start()
+Server(('127.0.0.1',port),Handler).serve_forever()

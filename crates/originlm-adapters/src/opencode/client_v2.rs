@@ -37,8 +37,33 @@ pub async fn open(
     permissions: Value,
     directory: String,
 ) -> Result<Box<dyn Agent>> {
+    let title = "OriginLM text session";
+    let tools = BTreeMap::new();
+    open_with_tools(
+        endpoint,
+        model,
+        provider,
+        permissions,
+        directory,
+        title,
+        tools,
+    )
+    .await
+}
+/// Like [`open`], for a session with an app's own tools. `title` is what the
+/// person sees in OpenCode's list. `app_tools` maps the name OpenCode gives a
+/// tool to the name reported to the app.
+pub(super) async fn open_with_tools(
+    endpoint: Endpoint,
+    model: Model,
+    provider: String,
+    permissions: Value,
+    directory: String,
+    title: &str,
+    app_tools: BTreeMap<String, String>,
+) -> Result<Box<dyn Agent>> {
     let selected = json!({"providerID":provider,"id":model.native_id});
-    let response = endpoint.json("api/session", Some(json!({"title":"OriginLM text session", "location":{"directory":directory}, "model":selected, "permissions":permissions}))).await?;
+    let response = endpoint.json("api/session", Some(json!({"title":title, "location":{"directory":directory}, "model":selected, "permissions":permissions}))).await?;
     let session = &response["data"];
     let id = safe_id(&session["id"])?;
     // The service adds its default variant to the returned model; compare the
@@ -59,8 +84,11 @@ pub async fn open(
     let tools_allowed = permissions
         .as_array()
         .is_some_and(|rules| rules.iter().any(|rule| rule["effect"] == "allow"));
+    let every_tool = permissions[0]["effect"] == "allow";
     Ok(Box::new(Client {
         tools_allowed,
+        every_tool,
+        app_tools,
         endpoint,
         id: Some(id),
         model,
@@ -73,6 +101,9 @@ pub async fn open(
 }
 struct Client {
     tools_allowed: bool,
+    /// OpenCode's own tools are allowed too (`native_policy`).
+    every_tool: bool,
+    app_tools: BTreeMap<String, String>,
     endpoint: Endpoint,
     id: Option<String>,
     model: Model,
@@ -151,6 +182,7 @@ impl Client {
         let mut total = 0usize;
         let mut messages = BTreeSet::new();
         let mut ordinals: BTreeMap<String, u64> = BTreeMap::new();
+        let mut calls: BTreeMap<String, String> = BTreeMap::new();
         loop {
             let line=tokio::select! {
                 line=tokio::time::timeout(Duration::from_secs(45),stream.line())=>line.map_err(|_|DomainError::new(ErrorCode::Timeout,"OpenCode 2 event stream was silent"))??,
@@ -226,6 +258,42 @@ impl Client {
                 continue;
             }
             match kind {
+                "session.tool.input.started" => {
+                    if let (Some(call), Some(name)) = (body["id"].as_str(), body["name"].as_str()) {
+                        if calls.len() >= 1024 || call.len() > 256 || name.len() > 256 {
+                            return Err(invalid());
+                        }
+                        calls.insert(call.into(), name.into());
+                    }
+                }
+                "session.tool.called" | "session.tool.success" | "session.tool.failed" => {
+                    let Some(name) = body["id"].as_str().and_then(|call| calls.get(call)) else {
+                        continue;
+                    };
+                    let reported = match self.app_tools.get(name) {
+                        Some(reported) => reported.clone(),
+                        None if self.every_tool => name.clone(),
+                        // The rules forbid it, and OpenCode answers the model
+                        // that there is no such tool. If one ran all the same,
+                        // the rules did not hold: stop.
+                        None if kind == "session.tool.success" => {
+                            return Err(DomainError::new(
+                                ErrorCode::IntegrationRestricted,
+                                "OpenCode 2 ran a tool this session does not allow",
+                            ));
+                        }
+                        None => continue,
+                    };
+                    cx.emit(EventPayload::Tool {
+                        name: reported,
+                        status: match kind {
+                            "session.tool.called" => "started",
+                            "session.tool.success" => "completed",
+                            _ => "failed",
+                        }
+                        .into(),
+                    })?;
+                }
                 "session.text.started" | "session.text.delta" | "session.text.ended" => {
                     let key = (
                         safe_id(&body["assistantMessageID"])?,

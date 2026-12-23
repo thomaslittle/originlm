@@ -16,6 +16,7 @@ use originlm_runtime::{Agent, BoxFuture, TurnContext};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     hash::{BuildHasher, Hasher},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -137,21 +138,55 @@ pub async fn start_scoped(
     )
     .await?;
     super::version::require_legacy(&version)?;
+    run(executable, cwd, environment, Generation::One).await
+}
+
+/// Start an OpenCode 2 server for one session. It is not the person's
+/// background service: it writes no service descriptor, so nothing else finds
+/// it, and it ends when this process does.
+pub(super) async fn start_for_session(
+    executable: &Path,
+    cwd: &Path,
+    environment: BTreeMap<OsString, OsString>,
+) -> Result<ManagedServer> {
+    run(executable.into(), cwd, environment, Generation::Two).await
+}
+
+enum Generation {
+    One,
+    Two,
+}
+
+async fn run(
+    executable: PathBuf,
+    cwd: &Path,
+    mut environment: BTreeMap<OsString, OsString>,
+    generation: Generation,
+) -> Result<ManagedServer> {
     let port = free_port()?;
     let secret = password();
-    let mut environment = environment;
+    // Never an argument: other programs can read those.
     environment.insert("OPENCODE_SERVER_PASSWORD".into(), secret.clone().into());
-    let mut child = ManagedChild::spawn(LaunchSpec {
+    let (flag, catalog) = match generation {
+        Generation::One => ("--pure", "provider"),
+        // With `--stdio` the server ends when its input closes.
+        Generation::Two => ("--stdio", "api/provider"),
+    };
+    let spec = LaunchSpec {
         executable,
         args: vec![
             "serve".into(),
-            "--pure".into(),
+            flag.into(),
             "--hostname=127.0.0.1".into(),
             format!("--port={port}").into(),
         ],
         cwd: cwd.into(),
         env: environment,
-    })?;
+    };
+    let mut child = match generation {
+        Generation::One => ManagedChild::spawn(spec)?,
+        Generation::Two => ManagedChild::spawn_tied(spec)?,
+    };
     let endpoint = Endpoint::new(
         &format!("http://127.0.0.1:{port}/"),
         Authentication::Basic("opencode".into(), secret),
@@ -167,7 +202,7 @@ pub async fn start_scoped(
         }
         if let Ok(Ok(providers)) = tokio::time::timeout(
             Duration::from_secs(5),
-            endpoint.json_query_limited("provider", &[], None, 16 * 1024 * 1024),
+            endpoint.json_query_limited(catalog, &[], None, 16 * 1024 * 1024),
         )
         .await
         {
@@ -185,6 +220,23 @@ pub async fn start_scoped(
             ));
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+impl ManagedServer {
+    /// The outcome of opening a session here: the server ends with the
+    /// session, or at once when there is none.
+    pub(super) async fn own(mut self, opened: Result<Box<dyn Agent>>) -> Result<Box<dyn Agent>> {
+        match opened {
+            Ok(inner) => Ok(Box::new(ServerAgent {
+                inner,
+                child: self.child,
+            })),
+            Err(error) => {
+                self.child.shutdown().await;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -270,8 +322,8 @@ pub async fn open_session(
     persistent: bool,
     resume: Option<String>,
 ) -> Result<Box<dyn Agent>> {
-    let mut server = start(located_executable, &workspace).await?;
-    match super::client::open_session(
+    let server = start(located_executable, &workspace).await?;
+    let opened = super::client::open_session(
         server.endpoint.clone(),
         model,
         provider,
@@ -279,17 +331,8 @@ pub async fn open_session(
         persistent,
         resume,
     )
-    .await
-    {
-        Ok(inner) => Ok(Box::new(ServerAgent {
-            inner,
-            child: server.child,
-        })),
-        Err(error) => {
-            server.child.shutdown().await;
-            Err(error)
-        }
-    }
+    .await;
+    server.own(opened).await
 }
 
 struct ServerAgent {
