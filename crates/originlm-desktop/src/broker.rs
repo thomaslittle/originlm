@@ -38,6 +38,7 @@ pub enum Command {
     RevokeApp(String),
     SetPrices(Vec<ModelPrice>),
     SetIntelligenceDefault(bool),
+    SetFetchScores(bool),
     RefreshIntelligence,
 }
 
@@ -469,6 +470,14 @@ fn worker(
                         "intelligence.configure",
                         json!({"defaultSortForApps": enabled}),
                     );
+                    if let Ok(bundle) = fetch(active, &mut history) {
+                        let _ = updates.send(bundle);
+                    }
+                }
+            }
+            Ok(Command::SetFetchScores(allowed)) => {
+                if let Some(active) = client.as_mut() {
+                    let _ = active.call("intelligence.configure", json!({"fetchScores": allowed}));
                     if let Ok(bundle) = fetch(active, &mut history) {
                         let _ = updates.send(bundle);
                     }

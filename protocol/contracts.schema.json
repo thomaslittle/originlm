@@ -1526,7 +1526,7 @@
           "type": "string"
         },
         "configured": {
-          "description": "True when the cache has a configured source. RankLLMs needs no key.",
+          "description": "True when the person allowed fetching scores and this runtime can keep\nthem. RankLLMs needs no key.",
           "type": "boolean"
         },
         "defaultSortForApps": {
@@ -1592,12 +1592,22 @@
       "additionalProperties": false,
       "properties": {
         "defaultSortForApps": {
-          "type": "boolean"
+          "default": null,
+          "description": "Missing leaves the order as it is.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fetchScores": {
+          "default": null,
+          "description": "The person's yes or no to fetching scores from RankLLMs. Off until a\nyes; missing leaves it as it is.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
-      "required": [
-        "defaultSortForApps"
-      ],
       "type": "object"
     },
     "IntelligenceModel": {

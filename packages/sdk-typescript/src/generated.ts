@@ -104,7 +104,7 @@ export type Installation = { "environmentId": string; "id": string; "locationHin
 
 export type IntelligenceCatalog = { "attribution": string; "configured": boolean; "defaultSortForApps": boolean; "fetchedAt"?: Timestamp | null; "indexVersion"?: number | null; "lastError"?: string | null; "models": Array<IntelligenceModel>; "source": string; "stale": boolean; "tier"?: string | null; };
 
-export type IntelligenceConfigureParams = { "defaultSortForApps": boolean; };
+export type IntelligenceConfigureParams = { "defaultSortForApps"?: boolean | null; "fetchScores"?: boolean | null; };
 
 export type IntelligenceModel = { "agenticIndex"?: number | null; "capabilityIndexes": { [key: string]: number; }; "codingIndex"?: number | null; "creator": string; "id": string; "inputPriceUsdPerMillion"?: number | null; "intelligenceIndex"?: number | null; "medianOutputTokensPerSecond"?: number | null; "medianTimeToFirstTokenSeconds"?: number | null; "name": string; "openrouterId"?: string | null; "outputPriceUsdPerMillion"?: number | null; "releaseDate"?: string | null; "slug": string; };
 

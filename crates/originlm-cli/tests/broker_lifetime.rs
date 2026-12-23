@@ -374,3 +374,98 @@ async fn an_independent_broker_survives_consumer_disconnects_and_converges() {
         "a stopped broker removes its owner token"
     );
 }
+
+/// Every request of the program for an outside address ends up here, because
+/// the environment names it as the proxy. It lets none through.
+async fn outside_gate() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mut line = String::new();
+            let _ = BufReader::new(stream).read_line(&mut line).await;
+            record.lock().unwrap().push(line.trim().to_owned());
+        }
+    });
+    (address, seen)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scores_are_asked_for_only_after_the_yes() {
+    let directory = tempfile::tempdir().unwrap();
+    let address = endpoint();
+    let admin_file = directory.path().join("admin-token.json");
+    let (gate, seen) = outside_gate().await;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_originlm"));
+    for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+        command.env(name, &gate).env(name.to_lowercase(), &gate);
+    }
+    let mut child = command
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .args([
+            "serve",
+            "--ipc",
+            &address,
+            "--independent",
+            "--admin-token-file",
+            admin_file.to_str().unwrap(),
+            "--idle-timeout",
+            "60",
+            "--home",
+            directory.path().to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let admin = wait_token(&admin_file, Instant::now() + Duration::from_secs(15)).await;
+    let mut client = authenticated(&address, admin["token"].as_str().unwrap()).await;
+
+    // Longer than one round of the background work, plus a refresh by hand.
+    let refreshed = call(&mut client, 3, "intelligence.refresh", json!({})).await;
+    assert_eq!(refreshed["result"]["configured"], false, "{refreshed}");
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+
+    let allowed = call(
+        &mut client,
+        4,
+        "intelligence.configure",
+        json!({"fetchScores": true}),
+    )
+    .await;
+    assert_eq!(allowed["result"]["configured"], true, "{allowed}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while seen.lock().unwrap().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the yes started no request, so this gate proves nothing"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let refused = call(
+        &mut client,
+        5,
+        "intelligence.configure",
+        json!({"fetchScores": false}),
+    )
+    .await;
+    assert_eq!(refused["result"]["configured"], false, "{refused}");
+    // A request that began before the no may still arrive; afterwards none does.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let before = seen.lock().unwrap().clone();
+    assert!(
+        before.iter().all(|line| line.contains("api.rankllms.com")),
+        "{before:?}"
+    );
+    call(&mut client, 6, "intelligence.refresh", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(*seen.lock().unwrap(), before);
+    let _ = child.kill();
+    let _ = child.wait();
+}

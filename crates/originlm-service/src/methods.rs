@@ -210,10 +210,13 @@ impl NativeService {
                 }
                 let input: originlm_contracts::IntelligenceConfigureParams =
                     params::decode(p.clone())?;
-                Ok(json!(
-                    self.intelligence
-                        .set_default_sort_for_apps(input.default_sort_for_apps)
-                ))
+                if let Some(enabled) = input.default_sort_for_apps {
+                    self.intelligence.set_default_sort_for_apps(enabled);
+                }
+                if let Some(allowed) = input.fetch_scores {
+                    self.intelligence.set_fetch_scores(allowed);
+                }
+                Ok(json!(self.intelligence.catalog()))
             }
             _ => self.read_data(client, method, p),
         }

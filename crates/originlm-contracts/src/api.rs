@@ -71,7 +71,13 @@ pub struct ModelsParams {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IntelligenceConfigureParams {
-    pub default_sort_for_apps: bool,
+    /// Missing leaves the order as it is.
+    #[serde(default)]
+    pub default_sort_for_apps: Option<bool>,
+    /// The person's yes or no to fetching scores from RankLLMs. Off until a
+    /// yes; missing leaves it as it is.
+    #[serde(default)]
+    pub fetch_scores: Option<bool>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

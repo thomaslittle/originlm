@@ -56,7 +56,8 @@ pub struct IntelligenceCatalog {
     pub index_version: Option<u32>,
     pub tier: Option<String>,
     pub models: Vec<IntelligenceModel>,
-    /// True when the cache has a configured source. RankLLMs needs no key.
+    /// True when the person allowed fetching scores and this runtime can keep
+    /// them. RankLLMs needs no key.
     pub configured: bool,
     /// True when the cached fetch is older than the documented refresher.
     pub stale: bool,
