@@ -10,7 +10,7 @@ One shared OpenCode server knows one tool server: OriginLM's router. The router 
 
 | Part | Why it is needed | Cost |
 |---|---|---|
-| **A session key** | The router must know which chat is calling. OpenCode gives a tool server one address and one set of headers per folder, not per session. Whether a call carries the session's id was **not checked**. If it does not, the router cannot tell two chats apart, and the design fails | First thing to check; it decides everything |
+| **A session key** | The router must know which chat is calling. OpenCode 2.6.4 puts the session's id in each call (`_meta["ai.opencode/sessionID"]`) itself; the model cannot set it, in 60 of 60 calls it was right, and a call from a wrong session was refused | It proves which chat calls, **not who made it call**: a chat with OpenCode's own tools can prompt another chat (`opencode.session.prompt`), whose call then carries the right id. Those tools must be forbidden |
 | **Names per chat** | Everybody in the folder is offered every tool. Each chat's tools need their own names, and every other chat, the person's included, must forbid them | We cannot set rules for the person's own chats. They would still see the names, and only the router would refuse the call |
 | **HTTP and SSE** | Apps bring tool servers over HTTP, with answers in one piece or as a stream | Pass both on, with progress, cancel, time limits and lost connections; keep each app's token apart |
 | **Terminal** | A person who works in OpenCode's terminal in the same folder is on the same server | Their chats get names of tools that always refuse. That is visible clutter in someone else's program |
@@ -23,11 +23,14 @@ One shared OpenCode server knows one tool server: OriginLM's router. The router 
 |---|---|---|
 | Kept apart by | separate processes | our own code, right every time |
 | Person's own chats | untouched | see names of tools |
-| Cost per chat | one process, and its start | almost none |
+| Cost per further chat | about 280 MB resident (500 MB private) and 1.7 s until the first reply | about 15 MB and 0.1 s |
+| Later replies | 0.05 s | 0.05 s |
 | New code | small | a proxy with sessions, streams and questions |
 | If it breaks | one chat | every chat with tools |
 
 ## When to look again
 
 - OpenCode lets a session bring its own tool servers: then neither is needed.
-- Measured memory or start time of the servers is a real problem for people. It has **not been measured**.
+- People keep many OpenCode chats with tools open at once, so that memory becomes a problem. A router for chats without OpenCode's own tools would be the safe first step.
+
+The numbers are medians of three runs on one Windows computer on 2026-12-23, OpenCode 2.6.4, with a fixture model.
