@@ -24,6 +24,8 @@ One shared OpenCode server knows one tool server: OriginLM's router. The router 
 | Kept apart by | separate processes | our own code, right every time |
 | Person's own chats | untouched | see names of tools |
 | Cost per further chat | about 280 MB resident (500 MB private) and 1.7 s until the first reply | about 15 MB and 0.1 s |
+| Person's own tool servers (two set up, start not forbidden) | started again for every chat: 12 processes for 4 chats | started once: 3 processes for 4 chats |
+| The same, forbidden by a policy | none: 4 processes for 4 chats | none: 1 process |
 | Later replies | 0.05 s | 0.05 s |
 | New code | small | a proxy with sessions, streams and questions |
 | If it breaks | one chat | every chat with tools |
