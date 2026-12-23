@@ -574,7 +574,7 @@ async fn only_chats_left_over_from_originlm_are_removed_at_the_next_start() {
         (id, chat)
     };
     // All of them are open at first, so that none removes another.
-    let (crashed, a) = start("crashed").await;
+    let (crashed, a) = start("abandoned").await;
     let (continued, b) = start("continued").await;
     let (shell, f) = start("shell").await;
     let (elsewhere, c) = start("elsewhere").await;
