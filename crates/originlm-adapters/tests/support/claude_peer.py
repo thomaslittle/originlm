@@ -15,7 +15,8 @@ for line in sys.stdin:
  if r.get('type')=='control_request':
   subtype=r['request']['subtype']
   if subtype=='initialize':reply(r,{'account':{'email':'person@example.test','subscriptionType':'Claude Test Plan','apiProvider':'firstParty'},'models':[{'value':'native','displayName':'Native','supportsEffort':True,'supportedEffortLevels':['future-effort']}],'current_permission_mode':'dontAsk'})
-  elif subtype=='get_usage':reply(r,{'rate_limits_available':False})
+  elif subtype=='get_usage':
+   if mode!='usage_never':reply(r,{'rate_limits_available':False})
   elif subtype=='interrupt':reply(r,{})
   elif subtype=='mcp_status':
    status={'mcp_failed':'failed'}.get(mode,'connected')

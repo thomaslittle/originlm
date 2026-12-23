@@ -57,6 +57,24 @@ async fn done(r: &Runtime, s: &Session) {
     .unwrap();
 }
 #[tokio::test]
+async fn a_model_list_does_not_wait_for_a_usage_number() {
+    let report = tokio::time::timeout(
+        Duration::from_secs(20),
+        probe_spec(spec("usage_never"), "c", "r"),
+    )
+    .await
+    .expect("the models answer while usage never does")
+    .unwrap();
+    assert!(!report.models.is_empty());
+    assert!(report.quota_pools.is_empty());
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|code| code == "USAGE_READ_FAILED_Timeout")
+    );
+}
+#[tokio::test]
 async fn metadata_control_never_needs_a_user_prompt() {
     let r = probe_spec(spec("normal"), "c", "r").await.unwrap();
     assert_eq!(r.plan.value().unwrap().native_id, "Claude Test Plan");

@@ -30,11 +30,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3", features = ["windows-native"] }
 windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3", features = ["apple-native"] }
 
 [dev-dependencies]
 originlm-platform = { version = "0.1.0-alpha.30", path = "../originlm-platform" }

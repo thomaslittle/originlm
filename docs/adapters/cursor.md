@@ -1,4 +1,4 @@
-# Cursor metadata and opt-in allowances
+# Cursor metadata
 
 Cursor is read through its own installed **`cursor-agent`** CLI, plus the
 editor's on-disk `User/globalStorage/state.vscdb` cache. No browser cookie, no
@@ -22,31 +22,10 @@ falls back to the cache reader and marks the result `CURSOR_CLI_NOT_SIGNED_IN`.
 Models carry native ids only — the CLI reports no capabilities, context window
 or option descriptors, so those stay explicitly unknown instead of being guessed.
 
-## Allowances (`--allow-usage cursor`)
+## Allowances
 
-The CLI does not expose allowance percentages. Cursor's dashboard does, through
-`DashboardService/GetCurrentPeriodUsage` and `GetPlanInfo` on
-`api2.cursor.sh`. Those calls need the session token Cursor stores as
-`cursorAuth/accessToken` in the same database.
-
-That read is a separate, explicit grant: the broker must be started with both
-`--allow-metadata cursor` and `--allow-usage cursor`. The adapter then:
-
-- reads the token directly into a zeroizing buffer, bounded to 8 KiB, and only
-  accepts a three-segment JWT;
-- uses it for those two requests and drops it;
-- never logs, serializes, exports or writes the token, and never returns it in
-  metadata, diagnostics, snapshots or exports.
-
-The returned percentage is stored as a single `percent` window labelled
-"Included usage", with the reported reset time. If Cursor reports a non-zero
-separate API percentage, that becomes an "API usage" window in the same pool
-instead of being summed into the total.
-
-Evidence kind is `community_endpoint` for the allowance request because the
-dashboard service is undocumented; the response is still Cursor-reported, never
-inferred. Without the grant the connection keeps its cached identity/plan and
-the allowance stays `CURSOR_QUOTA_NOT_READ`.
+`cursor-agent` does not report them, so none are shown. OriginLM does not read
+the session token Cursor stores. `--allow-usage cursor` is still accepted.
 
 ## Cache fallback
 

@@ -388,11 +388,7 @@ fn adopted_homes_are_discovered_without_reading_session_files() {
             .iter()
             .any(|(id, path)| id == "gemini_cli" && path == &gemini)
     );
-    assert!(
-        homes
-            .iter()
-            .any(|(id, path)| { id == "antigravity" && path.ends_with("antigravity-cli") })
-    );
+    assert!(!homes.iter().any(|(id, _)| id == "antigravity"));
     assert!(
         !serde_json::to_string(&result.snapshot)
             .unwrap()

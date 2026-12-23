@@ -29,7 +29,6 @@ Claude Code · Default profile  ·  Claude Max  ·  you@example.com  ·  live, r
 Codex · Default profile  ·  ChatGPT Pro 100 Subscription  ·  you@example.com  ·  live, read 21s ago
   Weekly                        61% used    39% left  resets Sun Nov 15 15:54 (in 4d 3h)
 
-Antigravity · Additional profile 4  ·  Google AI Pro  ·  live, read 17s ago
   Claude models                  0% used   100% left  resets Wed Nov 11 17:20 (in 4h 59m)
   GPT-OSS models                 0% used   100% left  resets Wed Nov 11 17:20 (in 4h 59m)
   Gemini models                  0% used   100% left  resets Wed Nov 11 17:20 (in 4h 59m)
@@ -54,7 +53,7 @@ Pi · Default profile  ·  live, read 11s ago
 
 Detected without a usage reading:
   Codex · Additional profile 2                 no usage: not signed in
-  Gemini CLI · Default profile                 no usage: Gemini CLI signs in with a Gemini API key here; that is metered and Google publishes no usage endpoint for a key
+  Gemini CLI · Default profile                 no usage: Gemini CLI does not report usage to other programs
   Muse Code · Default profile                  no usage: Muse reports usage only after this login has run a turn
   OpenCode · Default profile · Installation 1  no usage: this installation's runtime is missing
   LM Studio · Default profile                  detected; usage unavailable (local runtime; LM Studio has no plan quota)
@@ -73,16 +72,15 @@ source that provider's own client uses. No model turn is started.
 
 | Provider | Usage source | What is shown |
 | --- | --- | --- |
-| Claude Code | Anthropic OAuth usage endpoint with Claude Code’s saved login, falling back to the Claude Code control protocol `get_usage` when the direct reading is unavailable | 5-hour session, weekly (all models), weekly per model, monthly spend when enabled |
+| Claude Code | The Claude Code control request `get_usage`, answered by Claude Code itself | 5-hour session, weekly (all models), weekly per model, monthly spend when enabled |
 | Codex | Codex app-server rate limits | Each window Codex reports, named by its length (`5 hr`, `Weekly`), monthly credits |
-| Cursor | Cursor dashboard `GetCurrentPeriodUsage`, with the session token Cursor stores | Included usage (and API usage when non-zero) |
+| Cursor | None: Cursor does not report usage to other programs | Listed with that reason |
 | OpenCode | The local OpenCode service's workspace limits | Rolling, weekly and monthly OpenCode Go limits |
 | Muse Code | Muse `usage/read` | Plan windows once Muse has observed usage for the login; until then the row says so |
 | Grok | Grok's ACP `_x.ai/billing` extension | Credit usage for the current period (weekly for SuperGrok) and the tier |
-| Antigravity | Google Code Assist `retrieveUserQuotaSummary`, with the login the `agy` CLI saved in the OS credential store (`gemini:antigravity`) | 5-hour and weekly windows for Gemini, Gemini 4 Argon and Claude and GPT (shared), and the Google tier |
-| Gemini CLI | Google Code Assist `retrieveUserQuota` with the CLI's saved Google login | Per-model quota for a Google-login profile. A Gemini API key or Vertex AI profile has no plan quota, and the row says which |
-| GitHub Copilot | `api.github.com/copilot_internal/user` for the GitHub account signed in to `gh` | Premium requests, chat and completions allowances, monthly reset |
-| Pi | OpenRouter `/api/v1/key` for an OpenRouter login saved in Pi | Dollars used on the key, and the limit when one is set. Other Pi logins have no usage call |
+| Gemini CLI | None: Gemini CLI does not report usage to other programs | Listed with that reason |
+| GitHub Copilot | None: Copilot does not report usage to other programs | Listed with that reason |
+| Pi | None: Pi does not report usage to other programs | Listed with that reason |
 | Ollama | None: the local API reports sign-in and plan (`/api/me`), not cloud usage limits | Listed as usage unavailable |
 | LM Studio | None: local runtime with no plan quota | Listed as usage unavailable |
 
@@ -90,12 +88,9 @@ How credentials are handled:
 
 - Tokens are read into memory for one request. They are never logged, never
   serialized, and never written back.
-- The Antigravity credential is refreshed in memory with that file's own
-  client, and only `oauth2.googleapis.com` may receive it.
 - The Gemini CLI token is used only while it is unexpired.
 - Code Assist answers only requests that name the client the login belongs to.
-  Those requests send `antigravity originlm/<version>` or
-  `GeminiCLI originlm/<version>`, so they stay identifiable as OriginLM's.
+  Those requests send `GeminiCLI originlm/<version>`, so they stay identifiable as OriginLM's.
 
 Each row shows one of these states:
 
