@@ -540,6 +540,30 @@ async fn a_stopped_chat_that_is_closed_leaves_the_list() {
     }
 }
 
+/// The server removes the chat, but ends before it says so. The server that
+/// follows finds no chat to remove, and the chat counts as closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_went_with_its_server_counts_as_closed() {
+    let world = World::new(python()).await;
+    let state = World::scope(world.root.path()).state_home;
+    let mut agent = world.open(Some("one"), false).await.unwrap();
+    std::fs::write(state.join("end-at-delete"), "").unwrap();
+    agent.close().await.unwrap();
+    assert!(chats(&state).is_empty());
+    // Closing again has nothing left to do.
+    agent.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while own_servers(&world).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a server must have looked for the chat");
+    for (port, _) in own_servers(&world) {
+        ends(port).await;
+    }
+}
+
 /// Drops every turn in the middle, as a caller that goes away does.
 struct Impatient(Box<dyn Agent>);
 impl Agent for Impatient {
@@ -649,7 +673,25 @@ async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
         world.open(Some("two"), false)
     );
     let (one, two) = (Chat::new(one.unwrap()), Chat::new(two.unwrap()));
+    let folder = World::scope(world.root.path()).state_home;
+    let dead = chats(&folder)
+        .into_iter()
+        .find(|chat| {
+            let text = std::fs::read_to_string(chat).unwrap();
+            text.contains("one: OriginLM chat")
+        })
+        .unwrap();
     let (state, events) = one.turn("crash").await;
+    let ended = std::time::Instant::now();
+    let left = tokio::spawn(async move {
+        while dead.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        eprintln!(
+            "the chat left the list {:?} after the turn",
+            ended.elapsed()
+        );
+    });
     assert_eq!(state, SessionState::Error, "{events}");
     assert!(
         events.contains("OpenCode stopped before the answer was complete"),
@@ -661,14 +703,10 @@ async fn a_server_that_dies_in_a_turn_ends_only_its_own_chat() {
     next.say("mark:next call:originlm_one_look").await;
     assert_eq!(*world.seen.ran.lock().unwrap(), ["two/look", "one/look"]);
     // A server without a chat takes the dead one's from the person's list.
-    let state = World::scope(world.root.path()).state_home;
-    tokio::time::timeout(Duration::from_secs(40), async {
-        while chats(&state).len() > 2 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the chat must leave the person's list");
+    tokio::time::timeout(Duration::from_secs(40), left)
+        .await
+        .expect("the chat must leave the person's list")
+        .unwrap();
     let servers = own_servers(&world);
     assert_eq!(servers.len(), 4, "{servers:?}");
     two.close().await;
