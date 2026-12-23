@@ -41,40 +41,11 @@ pub const ANTIGRAVITY_NOT_YET: &str = "Antigravity comes with the next OriginLM 
 fn file(path: &Path) -> bool {
     path.is_absolute() && path.metadata().is_ok_and(|m| m.is_file())
 }
-/// The Antigravity CLI executable (`agy`, `agy.exe` on Windows).
-pub fn is_antigravity_cli(path: &Path) -> bool {
-    name(path) == if cfg!(windows) { "agy.exe" } else { "agy" }
-}
 fn name(path: &Path) -> String {
     path.file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
-}
-fn cached_auth(profile: &Path) -> Option<String> {
-    let path = profile.join("settings.json");
-    if path.symlink_metadata().ok()?.file_type().is_symlink() {
-        return None;
-    }
-    let f = std::fs::File::open(path).ok()?;
-    if !f.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    f.take(65537).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 65536 {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value["auth"]["type"]
-        .as_str()
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        })
-        .map(str::to_owned)
 }
 fn browser_command_any(path: &Path) -> Result<OsString> {
     if !file(path) {
