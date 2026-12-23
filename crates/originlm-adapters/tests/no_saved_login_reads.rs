@@ -1,7 +1,7 @@
-//! Antigravity's saved Google sign-in belongs to Google's own program.
-//! Google's terms forbid using it "within third-party software ... outside the
-//! official Antigravity runtime", so no probe may read it or call Google
-//! itself.
+//! A saved login belongs to the program that made it. Google's terms forbid
+//! using Antigravity's "within third-party software ... outside the official
+//! Antigravity runtime", and other providers say the same of theirs, so
+//! OriginLM reads none and calls no provider with one.
 use originlm_adapters::native_clients::{
     client::probe,
     config::{NativeProfile, NativeProvider},
@@ -107,10 +107,11 @@ fn sources(directory: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The credential store entry, the token file, the IDE database key and
-/// Google's quota calls appear in no crate's code.
+/// OriginLM reads no saved login of another program and calls no provider with
+/// one, so no crate's code names where those logins are kept or the usage
+/// calls that take them.
 #[test]
-fn no_code_names_the_saved_sign_in_or_the_quota_calls() {
+fn no_code_names_another_programs_saved_login_or_its_usage_calls() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = vec![];
     for entry in std::fs::read_dir(crates).unwrap().flatten() {
@@ -118,6 +119,10 @@ fn no_code_names_the_saved_sign_in_or_the_quota_calls() {
     }
     // In a packaged crate there are no sibling sources to read.
     for file in files {
+        // The file watcher only notices that these names changed.
+        if file.ends_with("originlm-platform/src/watcher.rs") {
+            continue;
+        }
         let text = std::fs::read_to_string(&file).unwrap();
         for forbidden in [
             "gemini:antigravity",
@@ -125,6 +130,21 @@ fn no_code_names_the_saved_sign_in_or_the_quota_calls() {
             "antigravityUnifiedStateSync",
             "retrieveUserQuotaSummary",
             "antigravity/hub/",
+            // Claude Code
+            "\".credentials.json\"",
+            "claudeAiOauth",
+            "api/oauth/usage",
+            // Gemini CLI
+            "oauth_creds.json",
+            "cloudcode-pa",
+            // GitHub Copilot and the gh CLI
+            "copilot_internal",
+            "\"auth\", \"token\"",
+            // Cursor
+            "cursorAuth/accessToken",
+            "api2.cursor.sh",
+            // Pi
+            "openrouter.ai/api/v1/key",
         ] {
             assert!(
                 !text.contains(forbidden),
