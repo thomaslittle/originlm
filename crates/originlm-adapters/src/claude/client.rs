@@ -590,7 +590,14 @@ impl ClaudeAgent {
                     }
                     return Ok(());
                 }
-                Some("rate_limit_event" | "control_cancel_request") => {}
+                // `tool_progress`: a tool still runs, first said after 30 seconds.
+                // `tool_use_summary`: a line of text about tools that ended.
+                Some(
+                    "rate_limit_event"
+                    | "control_cancel_request"
+                    | "tool_progress"
+                    | "tool_use_summary",
+                ) => {}
                 _ => return Err(invalid()),
             }
         }
