@@ -192,7 +192,7 @@ impl Client {
         let prompt_path = format!("api/session/{id}/prompt");
         let mut message = json!({"text":prompt});
         if self.marked {
-            message["id"] = json!(chat_notes::message_id()?);
+            message["id"] = json!(super::chat_notes::message_id()?);
         }
         let response = tokio::select! {
             result=self.endpoint.action(&prompt_path,&[],message)=>result?,

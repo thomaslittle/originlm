@@ -56,7 +56,7 @@ pub(super) fn place(environment: &BTreeMap<OsString, OsString>) -> String {
 pub(super) fn message_id() -> Result<String> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random)
-        .map_err(|_| DomainError::new(ErrorCode::Internal, "Random data unavailable"))?;
+        .map_err(|_| DomainError::new(ErrorCode::ProviderUnavailable, "Random data unavailable"))?;
     Ok(format!("{OUR_MESSAGE}{:032x}", u128::from_be_bytes(random)))
 }
 
