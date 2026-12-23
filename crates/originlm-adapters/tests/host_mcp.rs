@@ -228,6 +228,18 @@ async fn claude_host_tool_is_allowed_and_reported_neutrally() {
     assert!(!events.contains(&token()));
 }
 #[tokio::test]
+async fn claude_host_tool_that_reports_progress_does_not_end_the_turn() {
+    let (state, events) = claude_turn("slow_host_tool").await;
+    assert_eq!(state, SessionState::Completed, "{events}");
+    assert_eq!(
+        tool_events(&events),
+        [
+            ("mcp__design__echo_color".into(), "started".into()),
+            ("mcp__design__echo_color".into(), "completed".into())
+        ]
+    );
+}
+#[tokio::test]
 async fn claude_host_server_that_fails_to_connect_fails_the_session() {
     let (state, events) = claude_turn("mcp_failed").await;
     assert_eq!(state, SessionState::Error);
