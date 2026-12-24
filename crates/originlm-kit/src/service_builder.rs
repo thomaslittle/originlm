@@ -357,6 +357,7 @@ fn build_execution(
         .cloned()
         .collect::<BTreeSet<_>>();
     native_connections.extend(declarations.native_execution_connections());
+    let notes_dir = state_dir.clone();
     let service = match state_dir {
         Some(dir) => service.with_persistent_resume(
             dir,
@@ -401,6 +402,7 @@ fn build_execution(
                     &input.located,
                 );
                 let native_browser = execution_native.browser_blocker.clone();
+                let notes_dir = notes_dir.clone();
                 Box::pin(async move {
                     // A resumed native conversation already has its history. Only a
                     // fresh provider session receives the handoff.
@@ -561,6 +563,7 @@ fn build_execution(
                             input.native_resume,
                             &input.host_mcp_servers,
                             own_tools,
+                            notes_dir.as_deref(),
                         )
                         .await
                         .map(|agent| seed_native(agent, prior.clone()));

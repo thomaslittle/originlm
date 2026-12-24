@@ -93,6 +93,7 @@ pub(super) async fn open_with_tools(
         .is_some_and(|rules| rules.iter().any(|rule| rule["effect"] == "allow"));
     let every_tool = permissions[0]["effect"] == "allow";
     Ok(Client {
+        marked: !app_tools.is_empty(),
         tools_allowed,
         every_tool,
         app_tools,
@@ -111,6 +112,8 @@ pub(super) struct Client {
     /// OpenCode's own tools are allowed too (`native_policy`).
     every_tool: bool,
     app_tools: BTreeMap<String, String>,
+    /// The messages of this chat get an id that shows whose they are.
+    marked: bool,
     endpoint: Endpoint,
     id: Option<String>,
     model: Model,
@@ -130,6 +133,9 @@ impl Client {
     /// Goes on with the same conversation on another server.
     pub(super) fn move_to(&mut self, endpoint: Endpoint) {
         self.endpoint = endpoint;
+    }
+    pub(super) fn session(&self) -> Option<&str> {
+        self.id.as_deref()
     }
     /// There is still a conversation to go on with.
     pub(super) fn is_open(&self) -> bool {
@@ -188,8 +194,12 @@ impl Client {
             _=cx.cancelled()=>return Err(DomainError::new(ErrorCode::Cancelled,"Session cancelled")),
         };
         let prompt_path = format!("api/session/{id}/prompt");
+        let mut message = json!({"text":prompt});
+        if self.marked {
+            message["id"] = json!(super::chat_notes::message_id()?);
+        }
         let response = tokio::select! {
-            result=self.endpoint.action(&prompt_path,&[],json!({"text":prompt}))=>result?,
+            result=self.endpoint.action(&prompt_path,&[],message)=>result?,
             _=cx.cancelled()=>return Err(DomainError::new(ErrorCode::Cancelled,"Session cancelled")),
         };
         if response["data"]["sessionID"] != id {

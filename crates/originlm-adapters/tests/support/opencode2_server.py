@@ -42,7 +42,7 @@ def ask(session,messages,tools):
 # Like the real one: conversations are in the person's folder, for every server.
 def kept(name):return state/f'chat-{name}'
 def keep(session):kept(session['id']).write_text(json.dumps(session))
-def turn(session,text):
+def turn(session,text,mid):
  def send(kind,durable=True,last=False,**data):
   event={'type':kind,'data':{'sessionID':session['id'],**data}}
   if durable:
@@ -53,7 +53,7 @@ def turn(session,text):
  send('session.execution.started')
  if 'silence' in text:return
  if 'crash' in text:time.sleep(.3);os._exit(1)
- tools=offered(session);messages=session['messages'];messages.append({'role':'user','content':text});answer=ask(session,messages,tools)
+ tools=offered(session);messages=session['messages'];messages.append({'role':'user','content':text,'id':mid});answer=ask(session,messages,tools)
  for call in answer.get('tool_calls',[]):
   name=call['function']['name'];ids={'assistantMessageID':message,'id':call['id']}
   send('session.tool.input.started',name=name,**ids);send('session.tool.called',input={},executed=False,**ids)
@@ -93,7 +93,10 @@ class Handler(BaseHTTPRequestHandler):
    kept(session['id']).unlink()
    if (state/'end-at-delete').exists():(state/'end-at-delete').unlink();os._exit(1)
    return self.reply()
-  if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text']),daemon=True).start();return self.reply({'sessionID':session['id']})
+  if step[-1]=='message':
+   assert self.path.endswith('?limit=200');return self.reply([{'id':m.get('id','msg_x'),'type':m['role'],'text':m['content']} for m in session['messages'] if m['role']!='tool'][::-1])
+  if step[-1]=='shell':session['messages'].append({'role':'shell','content':body['command']});keep(session);return self.reply()
+  if step[-1]=='prompt':threading.Thread(target=turn,args=(session,body['text'],body.get('id') or f'msg_{time.time_ns()}'),daemon=True).start();return self.reply({'sessionID':session['id']})
   self.reply({})
  do_GET=do_POST=do_PUT=do_DELETE=handle_any
 def watch():

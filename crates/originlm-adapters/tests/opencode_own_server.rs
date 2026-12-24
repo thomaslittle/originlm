@@ -18,7 +18,7 @@ use originlm_discovery::ProfileScope;
 use originlm_runtime::{Agent, BoxFuture, Runtime, TurnContext};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
@@ -166,6 +166,10 @@ impl World {
         root.join("work")
     }
 
+    fn notes(&self) -> PathBuf {
+        self.root.path().join("notes")
+    }
+
     /// The person's folders, and their own service running in them.
     async fn new(executable: PathBuf) -> Self {
         let seen = Seen::default();
@@ -265,16 +269,19 @@ impl World {
         world
     }
 
-    /// The tool servers in the folder, as the person's own service lists them.
-    async fn person_servers(&self) -> Option<Vec<Value>> {
-        let endpoint = originlm_adapters::http::Endpoint::new(
+    /// The person's own service.
+    fn person(&self) -> originlm_adapters::http::Endpoint {
+        originlm_adapters::http::Endpoint::new(
             &format!("http://127.0.0.1:{}/", self.person_port),
             originlm_adapters::http::Authentication::Basic("opencode".into(), PASSWORD.into()),
             true,
         )
-        .unwrap();
+        .unwrap()
+    }
+    /// The tool servers in the folder, as the person's own service lists them.
+    async fn person_servers(&self) -> Option<Vec<Value>> {
         let folder = Self::folder(self.root.path());
-        endpoint
+        self.person()
             .json_query(
                 "api/mcp",
                 &[("location[directory]", folder.to_str().unwrap())],
@@ -305,7 +312,7 @@ impl World {
                 allowed_tools: vec!["look".into()],
             })
             .collect();
-        v2_service::open_session_idle(
+        v2_service::open_session_with(
             &self.executable,
             Some(&Self::scope(self.root.path())),
             Model {
@@ -323,7 +330,10 @@ impl World {
             Self::folder(self.root.path()),
             &servers,
             native_tools,
-            idle,
+            v2_service::ToolChats {
+                idle,
+                notes: Some(self.notes()),
+            },
         )
         .await
     }
@@ -543,6 +553,105 @@ async fn a_stopped_chat_that_is_closed_leaves_the_list() {
     }
 }
 
+/// The next start removes what a crash or a quit left behind, and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_chats_left_over_from_originlm_are_removed_at_the_next_start() {
+    let world = World::new(python()).await;
+    let state = World::scope(world.root.path()).state_home;
+    let names = |directory: &Path, prefix: &str| -> BTreeSet<String> {
+        std::fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| Some(entry.file_name().to_str()?.strip_prefix(prefix)?.to_owned()))
+            .collect()
+    };
+    let chats = || names(&state, "chat-");
+    let notes = || names(&world.notes(), "");
+    // Dropped without a close, as when the helper ends in any way.
+    let start = async |mark: &str| {
+        let before = chats();
+        let agent = world.open(Some("one"), false).await.unwrap();
+        let id = chats().difference(&before).next().unwrap().clone();
+        let chat = Chat::new(agent);
+        chat.say(&format!("mark:{mark}")).await;
+        (id, chat)
+    };
+    // All of them are open at first, so that none removes another.
+    let (crashed, a) = start("abandoned").await;
+    let (continued, b) = start("continued").await;
+    let (shell, f) = start("shell").await;
+    let (elsewhere, c) = start("elsewhere").await;
+    let (gone, d) = start("gone").await;
+    let (used, in_use) = start("used").await;
+    let (unknown, e) = start("unknown").await;
+    let theirs = Chat::new(world.open(None, true).await.unwrap());
+    let all = chats();
+    assert_eq!((all.len(), notes().len()), (8, 7));
+    drop((a, b, c, d, e, f));
+
+    // The person writes in one of them, in their own OpenCode.
+    let path = format!("api/session/{continued}/prompt");
+    world
+        .person()
+        .json(&path, Some(json!({"text":"mark:person"})))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let file = state.join(format!("chat-{continued}"));
+        while !std::fs::read_to_string(&file)
+            .is_ok_and(|text| text.contains("mark:person") && text.ends_with('}'))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // In another one they only run a command.
+    let path = format!("api/session/{shell}/shell");
+    let body = json!({"command":"echo"});
+    world.person().action(&path, &[], body).await.unwrap();
+    // One is in another OpenCode folder, one is gone, and of one OriginLM knows
+    // nothing: it only looks like the others.
+    let note = world.notes().join(&elsewhere);
+    let mut content: Value = serde_json::from_slice(&std::fs::read(&note).unwrap()).unwrap();
+    content["place"] = json!("another place");
+    std::fs::write(&note, content.to_string()).unwrap();
+    std::fs::remove_file(state.join(format!("chat-{gone}"))).unwrap();
+    std::fs::remove_file(world.notes().join(&unknown)).unwrap();
+
+    let (next, last) = start("next").await;
+    let mut chats_left = all.clone();
+    chats_left.remove(&crashed);
+    chats_left.remove(&gone);
+    chats_left.insert(next.clone());
+    let notes_left = BTreeSet::from([elsewhere, used, next]);
+    let _ = tokio::time::timeout(Duration::from_secs(20), async {
+        while (chats(), notes()) != (chats_left.clone(), notes_left.clone()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(chats(), chats_left);
+    assert_eq!(notes(), notes_left);
+    in_use.say("mark:still").await;
+    in_use.close().await;
+    last.close().await;
+    theirs.close().await;
+    assert_eq!(notes().len(), 1);
+}
+
+/// Waits until no chat is noted any more.
+async fn left(notes: &Path) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while std::fs::read_dir(notes).unwrap().next().is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the note must go with the chat");
+}
+
 /// The server removes the chat, but ends before it says so. The server that
 /// follows finds no chat to remove, and the chat counts as closed.
 #[tokio::test(flavor = "multi_thread")]
@@ -562,6 +671,8 @@ async fn a_chat_that_went_with_its_server_counts_as_closed() {
     })
     .await
     .expect("a server must have looked for the chat");
+    // "Not found" is good enough to drop the note.
+    left(&world.notes()).await;
     for (port, _) in own_servers(&world) {
         ends(port).await;
     }
@@ -848,4 +959,64 @@ async fn the_tools_of_an_app_stay_in_its_own_chat_with_the_real_program() {
     world.seen.offered.lock().unwrap().clear();
     world.seen.said.lock().unwrap().clear();
     an_idle_chat_goes_on_with_its_conversation(&world).await;
+    a_left_chat_goes_unless_the_person_went_on_with_it(&world).await;
+}
+
+/// Knows the chats by their notes, since OpenCode keeps them in a database.
+async fn a_left_chat_goes_unless_the_person_went_on_with_it(world: &World) {
+    let person = world.person();
+    let mut left = Vec::new();
+    for mark in ["crashed", "continued"] {
+        let chat = Chat::new(world.open(Some("one"), false).await.unwrap());
+        chat.say(&format!("mark:{mark}")).await;
+        left.push(chat);
+    }
+    let notes = || -> BTreeSet<String> {
+        std::fs::read_dir(world.notes())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect()
+    };
+    let both = notes();
+    assert_eq!(both.len(), 2, "{both:?}");
+    let mut continued = None;
+    for id in &both {
+        let path = format!("api/session/{id}/message");
+        let found = person.json(&path, None).await.unwrap().to_string();
+        if found.contains("mark:continued") {
+            continued = Some(id.clone());
+        }
+    }
+    let continued = continued.unwrap();
+    drop(left);
+    for (port, _) in own_servers(world) {
+        ends(port).await;
+    }
+    let prompt = format!("api/session/{continued}/prompt");
+    person
+        .json(&prompt, Some(json!({"text":"mark:person"})))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let next = Chat::new(world.open(Some("one"), false).await.unwrap());
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !notes().is_disjoint(&both) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("both notes must go");
+    for id in &both {
+        let path = format!("api/session/{id}/message");
+        let found = person.json(&path, None).await;
+        if *id == continued {
+            assert!(found.unwrap().to_string().contains("mark:person"));
+        } else {
+            assert_eq!(found.unwrap_err().code, ErrorCode::NotFound);
+        }
+    }
+    next.close().await;
+    assert!(notes().is_empty());
 }
