@@ -9,7 +9,7 @@ tag or draft release does not publish packages.
 
 No release, `0.1.0-alpha.32` included, until this is done. Remove a line only with the run or commit that closes it.
 
-- [ ] The removal of leftover OpenCode 2 chats ships in the same version as #129. Neither is released without the other.
+- [x] The removal of leftover OpenCode 2 chats ships in the same version as #129: both are in main for 0.1.0-alpha.32 (merges 48c6171 and ba25ea4).
 
 ## Draft releases and tags
 

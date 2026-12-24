@@ -281,6 +281,6 @@ temporary directory with an owner-restricted, per-process name.
 ## Publishing
 
 Registry publication is handled by the gated release workflows. The packages are
-published on npm (`originlm@alpha` `0.1.0-alpha.31`, Linux x64/arm64 and Windows x64), PyPI (`0.1.0a31`), and crates.io (`0.1.0-alpha.31`); the preparation workflow itself still produces
+published on npm (`originlm@alpha` `0.1.0-alpha.32`, Linux x64/arm64 and Windows x64), PyPI (`0.1.0a32`), and crates.io (`0.1.0-alpha.32`); the preparation workflow itself still produces
 unsigned local artifacts only and has no publication authority. See
 [release gates](../release/PUBLISHING.md).
