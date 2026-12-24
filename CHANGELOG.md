@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Security, behavior change:** fix(codex): in a read-only session, with or without an app's own tools, any thread item that is not known to be plain text ends the turn with `INTEGRATION_RESTRICTED`, and the error names its kind. Items were refused by a list of known tools, so `subAgentActivity`, `imageView`, `sleep` and any kind that a later Codex adds were ignored and the turn went on.
+
 ## 0.1.0-alpha.32
 
 - **Behavior change:** feat(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is no longer refused. It runs on an `opencode serve` of its own, which no other session can use and which ends with the session and with the helper; nothing is added to the person's OpenCode service. The person's own tool servers are not started there unless `native_policy` was granted, and OpenCode's session and automation tools are forbidden there. After 5 minutes without a message that server stops, and the next message starts it again with the same conversation (not with `native_policy`). The chat uses the person's OpenCode sign-in and is in their OpenCode list as "<server names>: OriginLM chat" until it is closed. If the helper crashes or ends first, the next session with an app's tools removes it: only a chat whose id OriginLM wrote down itself, that no other helper uses, and that nobody else went on with.

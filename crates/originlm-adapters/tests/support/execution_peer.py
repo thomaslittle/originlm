@@ -59,6 +59,14 @@ for line in sys.stdin:
   reply(id,{"turn":{"id":turn,"status":"inProgress"}})
   if mode in ('approval','review_native'):send({"id":900,"method":"item/commandExecution/requestApproval","params":{"threadId":"native-thread","turnId":turn,"command":"echo fixture","cwd":os.getcwd(),"proposedExecpolicyAmendment":["echo","fixture"]}})
   elif mode=='hang':pass
+  elif mode.startswith('host_kind_'):
+   # One item of the named kind; `host_kind_` alone has no kind at all.
+   item={'id':'i1','type':mode[len('host_kind_'):]}
+   if item['type']=='own_output':item={'id':'i1','type':'functionCallOutput','namespace':'mcp__design','name':'echo_color','output':'red'}
+   if not item['type']:del item['type']
+   for method in ('item/started','item/completed'):emit(method,{"threadId":"native-thread","turnId":turn,"item":item})
+   emit('item/agentMessage/delta',{"threadId":"native-thread","turnId":turn,"delta":"color is red"})
+   emit('turn/completed',{"threadId":"native-thread","turn":{"id":turn,"status":"completed","error":None}})
   elif mode.startswith('host'):
    kind,server,tool={'host':('mcpToolCall','design','echo_color'),'host_other_server':('mcpToolCall','user_global','echo_color'),'host_command':('commandExecution','',''),'host_web':('webSearch','','')}[mode]
    item={'type':kind,'id':'item-1','server':server,'tool':tool,'arguments':{},'status':'inProgress'}
