@@ -131,7 +131,7 @@ Installation = TypedDict('Installation', {'environmentId': Required[str], 'id': 
 
 IntelligenceCatalog = TypedDict('IntelligenceCatalog', {'attribution': Required[str], 'configured': Required[bool], 'defaultSortForApps': Required[bool], 'fetchedAt': NotRequired[Union['Timestamp', None]], 'indexVersion': NotRequired[Union[int, None]], 'lastError': NotRequired[Union[str, None]], 'models': Required[List['IntelligenceModel']], 'source': Required[str], 'stale': Required[bool], 'tier': NotRequired[Union[str, None]]}, total=False)
 
-IntelligenceConfigureParams = TypedDict('IntelligenceConfigureParams', {'defaultSortForApps': Required[bool]}, total=False)
+IntelligenceConfigureParams = TypedDict('IntelligenceConfigureParams', {'defaultSortForApps': NotRequired[Union[bool, None]], 'fetchScores': NotRequired[Union[bool, None]]}, total=False)
 
 IntelligenceModel = TypedDict('IntelligenceModel', {'agenticIndex': NotRequired[Union[float, None]], 'capabilityIndexes': Required[Dict[str, float]], 'codingIndex': NotRequired[Union[float, None]], 'creator': Required[str], 'id': Required[str], 'inputPriceUsdPerMillion': NotRequired[Union[float, None]], 'intelligenceIndex': NotRequired[Union[float, None]], 'medianOutputTokensPerSecond': NotRequired[Union[float, None]], 'medianTimeToFirstTokenSeconds': NotRequired[Union[float, None]], 'name': Required[str], 'openrouterId': NotRequired[Union[str, None]], 'outputPriceUsdPerMillion': NotRequired[Union[float, None]], 'releaseDate': NotRequired[Union[str, None]], 'slug': Required[str]}, total=False)
 

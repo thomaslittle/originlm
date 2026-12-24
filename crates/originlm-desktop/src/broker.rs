@@ -38,7 +38,9 @@ pub enum Command {
     RevokeApp(String),
     SetPrices(Vec<ModelPrice>),
     SetIntelligenceDefault(bool),
-    RefreshIntelligence,
+    SetFetchScores(bool),
+    /// Asks RankLLMs now; the sender gets a `Refresh` when that has ended.
+    RefreshIntelligence(Sender<Command>),
 }
 
 pub struct BrokerHandle {
@@ -333,6 +335,7 @@ fn worker(
     let mut client: Option<BrokerClient> = None;
     let mut last_error: Option<String> = None;
     let mut scanned = false;
+    let mut scores_worker: Option<thread::JoinHandle<()>> = None;
     let mut metadata_workers: std::collections::BTreeMap<String, thread::JoinHandle<()>> =
         std::collections::BTreeMap::new();
 
@@ -474,12 +477,38 @@ fn worker(
                     }
                 }
             }
-            Ok(Command::RefreshIntelligence) => {
+            Ok(Command::SetFetchScores(allowed)) => {
                 if let Some(active) = client.as_mut() {
-                    let _ = active.call("intelligence.refresh", json!({}));
+                    let _ = active.call("intelligence.configure", json!({"fetchScores": allowed}));
                     if let Ok(bundle) = fetch(active, &mut history) {
                         let _ = updates.send(bundle);
                     }
+                }
+            }
+            Ok(Command::RefreshIntelligence(done)) => {
+                // RankLLMs may stay silent until the request times out. Like a
+                // probe this has its own connection, so the window goes on
+                // reading and a switch to off counts at once.
+                if scores_worker
+                    .as_ref()
+                    .is_none_or(|worker| worker.is_finished())
+                {
+                    let credential = credential.clone();
+                    scores_worker = thread::Builder::new()
+                        .name("originlm-scores-refresh".into())
+                        .spawn(move || {
+                            if let Ok(mut active) = connect(&credential) {
+                                let _ = active.call_typed_with(
+                                    "intelligence.refresh",
+                                    json!({}),
+                                    Duration::from_secs(30),
+                                    None,
+                                );
+                                active.close();
+                            }
+                            let _ = done.send(Command::Refresh);
+                        })
+                        .ok();
                 }
             }
             Ok(Command::RevokeApp(target)) => {

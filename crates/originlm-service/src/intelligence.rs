@@ -3,6 +3,10 @@
 //! RankLLMs needs no key. One refresh is a single bounded leaderboard request,
 //! so this lane runs at most four times a day. UI reads never call RankLLMs;
 //! they read the stored catalog.
+//!
+//! Nothing is asked before the person allowed it. That yes has a file of its
+//! own, because an older runtime on the same folder refuses a score cache with
+//! a field it does not know.
 use originlm_contracts::{
     INTELLIGENCE_ATTRIBUTION, INTELLIGENCE_SOURCE, IntelligenceCatalog, IntelligenceModel,
     Timestamp,
@@ -12,7 +16,10 @@ use std::{
     collections::BTreeMap,
     io::Write,
     path::PathBuf,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
@@ -21,6 +28,8 @@ const API_BASE: &str = "https://api.rankllms.com/api/v1";
 const LEADERBOARD_PATH: &str = "/leaderboard";
 const LEADERBOARD_LIMIT: u32 = 500;
 const CACHE_FILE: &str = "intelligence-cache.json";
+const CONSENT_FILE: &str = "intelligence-consent.json";
+const MAX_CONSENT_BYTES: usize = 1024;
 const CACHE_VERSION: u32 = 2;
 const MAX_CACHE_BYTES: usize = 1024 * 1024;
 const MAX_MODELS: usize = 1_200;
@@ -65,6 +74,12 @@ impl Default for StoredCache {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Consent {
+    fetch_scores: bool,
+}
+
 struct State {
     stored: StoredCache,
     next_attempt: Option<Instant>,
@@ -75,6 +90,8 @@ pub(crate) struct IntelligenceCache {
     state: Mutex<State>,
     sync: AsyncMutex<()>,
     path: Option<PathBuf>,
+    /// The person allowed the fetch. Off until then.
+    allowed: AtomicBool,
 }
 
 impl Default for IntelligenceCache {
@@ -87,13 +104,14 @@ impl Default for IntelligenceCache {
             }),
             sync: AsyncMutex::new(()),
             path: None,
+            allowed: AtomicBool::new(false),
         }
     }
 }
 
 impl IntelligenceCache {
-    /// Load the last cache. RankLLMs needs no key, so a valid cache plus this
-    /// module is the only configuration the source requires.
+    /// Load the last cache and the person's saved yes or no. RankLLMs needs no
+    /// key. A missing or unreadable answer is a no.
     pub(crate) fn load(directory: PathBuf) -> Self {
         let path = directory.join(CACHE_FILE);
         let mut state = State {
@@ -114,6 +132,7 @@ impl IntelligenceCache {
         Self {
             state: Mutex::new(state),
             sync: AsyncMutex::new(()),
+            allowed: AtomicBool::new(read_consent(&directory.join(CONSENT_FILE))),
             path: Some(path),
         }
     }
@@ -125,9 +144,47 @@ impl IntelligenceCache {
             .unwrap_or(false)
     }
 
-    /// The host enabled the durable cache by giving it a state directory.
-    pub(crate) fn enabled(&self) -> bool {
+    /// The host gave this cache a state directory.
+    pub(crate) fn has_store(&self) -> bool {
         self.path.is_some()
+    }
+
+    /// Scores may be fetched: there is a place to keep them and the person
+    /// said yes.
+    fn enabled(&self) -> bool {
+        self.has_store() && self.allowed.load(Ordering::SeqCst)
+    }
+
+    /// The person's answer. A yes that cannot be saved is no yes. A no counts
+    /// at once, also for a request that is still under way.
+    pub(crate) fn set_fetch_scores(&self, allowed: bool) -> IntelligenceCatalog {
+        if !allowed {
+            self.allowed.store(false, Ordering::SeqCst);
+        }
+        let saved = self.path.as_ref().is_some_and(|path| {
+            serde_json::to_vec(&Consent {
+                fetch_scores: allowed,
+            })
+            .is_ok_and(|bytes| write_private(&path.with_file_name(CONSENT_FILE), &bytes).is_ok())
+        });
+        if let Ok(mut state) = self.state.lock() {
+            state.last_error = match (saved, allowed) {
+                (true, _) => None,
+                (false, true) => {
+                    Some("Score updates stay off: the choice could not be saved locally.".into())
+                }
+                (false, false) => Some(
+                    "Score updates are off now, but the choice could not be saved locally.".into(),
+                ),
+            };
+            if allowed {
+                state.next_attempt = fresh_until(&state.stored.fetched_at);
+            }
+        }
+        if saved && allowed {
+            self.allowed.store(true, Ordering::SeqCst);
+        }
+        self.catalog()
     }
 
     pub(crate) fn catalog(&self) -> IntelligenceCatalog {
@@ -205,7 +262,11 @@ impl IntelligenceCache {
         if !force && !self.sync_due() {
             return self.catalog();
         }
-        let _guard = self.sync.lock().await;
+        let Ok(_guard) = self.sync.try_lock() else {
+            // One request at a time: whoever comes meanwhile gets its result.
+            drop(self.sync.lock().await);
+            return self.catalog();
+        };
         if !force && !self.sync_due() {
             return self.catalog();
         }
@@ -214,7 +275,11 @@ impl IntelligenceCache {
             // tick cannot start another network request.
             state.next_attempt = Some(Instant::now() + FAILURE_RETRY);
         }
-        match fetch_all().await {
+        let fetched = fetch_all().await;
+        if !self.enabled() {
+            return self.catalog();
+        }
+        match fetched {
             Ok(fetched) => {
                 let stored = StoredCache {
                     version: CACHE_VERSION,
@@ -255,34 +320,45 @@ impl IntelligenceCache {
     }
 
     fn persist(&self, bytes: &[u8]) -> std::io::Result<()> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-        std::fs::create_dir_all(parent)?;
-        let mut nonce = [0u8; 8];
-        getrandom::fill(&mut nonce)
-            .map_err(|_| std::io::Error::other("OS randomness unavailable"))?;
-        let temporary = parent.join(format!(".intelligence-{:x}.tmp", u64::from_le_bytes(nonce)));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        match &self.path {
+            Some(path) => write_private(path, bytes),
+            None => Ok(()),
         }
-        let result = (|| {
-            let mut file = options.open(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&temporary, path)
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(temporary);
-        }
-        result
     }
+}
+
+/// Replaces one small private file as a whole.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(parent)?;
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|_| std::io::Error::other("OS randomness unavailable"))?;
+    let temporary = parent.join(format!(".intelligence-{:x}.tmp", u64::from_le_bytes(nonce)));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut file = options.open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+fn read_consent(path: &std::path::Path) -> bool {
+    originlm_platform::read_private_file(path, MAX_CONSENT_BYTES)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Consent>(&bytes).ok())
+        .is_some_and(|consent| consent.fetch_scores)
 }
 
 fn read_cache(path: &std::path::Path) -> Result<Option<StoredCache>, String> {
@@ -419,7 +495,11 @@ async fn fetch_all_from(base: &str) -> Result<Fetched, FetchError> {
         .header("accept", "application/json")
         .send()
         .await
-        .map_err(|_| FetchError::new("RankLLMs is unreachable; cached scores remain visible."))?;
+        .map_err(|_| {
+            FetchError::new(
+                "RankLLMs did not answer. OriginLM asks every 15 minutes until it does.",
+            )
+        })?;
     let status = response.status();
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         let retry_after = response
@@ -430,13 +510,13 @@ async fn fetch_all_from(base: &str) -> Result<Fetched, FetchError> {
             .map(|seconds| Duration::from_secs(seconds.clamp(60, 86_400)))
             .unwrap_or(Duration::from_secs(6 * 60 * 60));
         return Err(FetchError {
-            message: "RankLLMs rate limit reached; cached scores remain visible.".into(),
+            message: "RankLLMs allows no more requests for now. OriginLM asks again later.".into(),
             retry_after: Some(retry_after),
         });
     }
     if !status.is_success() {
         return Err(FetchError::new(
-            "RankLLMs returned an error; cached scores remain visible.",
+            "RankLLMs returned an error. OriginLM asks again every 15 minutes.",
         ));
     }
     let body: RankPage = response
@@ -451,7 +531,7 @@ async fn fetch_all_from(base: &str) -> Result<Fetched, FetchError> {
     }
     if by_slug.is_empty() {
         return Err(FetchError::new(
-            "RankLLMs returned no ranked models; the previous cache was kept.",
+            "RankLLMs returned no ranked models. OriginLM asks again every 15 minutes.",
         ));
     }
     if by_slug.len() > MAX_MODELS {
@@ -630,10 +710,67 @@ mod tests {
     fn rankllms_needs_no_key_and_starts_due() {
         let cache = IntelligenceCache {
             path: Some(PathBuf::from("intelligence-cache.json")),
+            allowed: AtomicBool::new(true),
             ..IntelligenceCache::default()
         };
         assert!(cache.sync_due());
         assert!(cache.catalog().configured);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_fetched_before_the_yes_or_after_the_no() {
+        let directory = tempfile::tempdir().unwrap();
+        let load = || IntelligenceCache::load(directory.path().to_path_buf());
+        // Every attempt sets the next one first, so none was made while it is unset.
+        let untouched = |cache: &IntelligenceCache| {
+            !cache.sync_due()
+                && !cache.catalog().configured
+                && cache.state.lock().unwrap().next_attempt.is_none()
+        };
+        let cache = load();
+        cache.refresh(true).await;
+        assert!(untouched(&cache));
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+
+        assert!(cache.set_fetch_scores(true).configured);
+        assert!(cache.sync_due());
+        assert!(load().sync_due(), "the yes outlives a restart");
+        // The score cache itself keeps the format an older runtime reads.
+        assert!(!directory.path().join(CACHE_FILE).exists());
+
+        cache.set_fetch_scores(false);
+        cache.refresh(true).await;
+        assert!(untouched(&cache));
+        assert!(untouched(&load()), "the no outlives a restart");
+
+        std::fs::write(directory.path().join(CONSENT_FILE), b"{\"fetchScores\":").unwrap();
+        assert!(untouched(&load()), "an unreadable answer is a no");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_during_a_request_waits_for_that_one_and_sends_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = IntelligenceCache::load(directory.path().to_path_buf());
+        cache.set_fetch_scores(true);
+        let request = cache.sync.lock().await;
+        let mut second = Box::pin(cache.refresh(true));
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut second).await;
+        assert!(early.is_err(), "it did not wait");
+        // The no does not wait for the request.
+        assert!(!cache.set_fetch_scores(false).configured);
+        cache.set_fetch_scores(true);
+        drop(request);
+        second.await;
+        // Every attempt sets the next one first.
+        assert!(cache.state.lock().unwrap().next_attempt.is_none());
+    }
+
+    #[test]
+    fn a_yes_that_cannot_be_saved_is_no_yes() {
+        let cache = IntelligenceCache::default();
+        let catalog = cache.set_fetch_scores(true);
+        assert!(!catalog.configured && catalog.last_error.is_some());
+        assert!(!cache.sync_due());
     }
 
     #[test]

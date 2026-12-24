@@ -104,7 +104,8 @@ impl NativeService {
     }
     /// Host-only: persist the RankLLMs Intelligence Index cache beside the
     /// runtime's other local state. No API key is required; without a state
-    /// directory the cache stays disabled.
+    /// directory the cache stays disabled. Scores are fetched only after the
+    /// person allowed it with `intelligence.configure`.
     pub fn with_intelligence_cache(mut self, directory: std::path::PathBuf) -> Self {
         self.intelligence = Arc::new(intelligence::IntelligenceCache::load(directory));
         self
@@ -314,7 +315,8 @@ impl NativeService {
             .inventory_refresh
             .load(std::sync::atomic::Ordering::SeqCst)
             && (providers.is_empty() || self.metadata_source.is_none())
-            && !self.intelligence.catalog().configured
+            // The person may allow the scores while the service runs.
+            && !self.intelligence.has_store()
         {
             return false;
         }

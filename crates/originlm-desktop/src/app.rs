@@ -853,11 +853,22 @@ impl Desktop {
         cx.notify();
     }
 
+    /// The runtime keeps this choice; the switch follows what it answers.
+    pub fn set_fetch_scores(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        let _ = self
+            .broker
+            .commands
+            .send(broker::Command::SetFetchScores(allowed));
+        cx.notify();
+    }
+
     pub fn refresh_intelligence(&mut self, cx: &mut Context<Self>) {
         let _ = self
             .broker
             .commands
-            .send(broker::Command::RefreshIntelligence);
+            .send(broker::Command::RefreshIntelligence(
+                self.broker.commands.clone(),
+            ));
         self.toast("Refreshing RankLLMs Intelligence Index scores");
         cx.notify();
     }

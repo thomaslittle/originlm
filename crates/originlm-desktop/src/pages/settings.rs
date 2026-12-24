@@ -187,9 +187,12 @@ impl Desktop {
             })
         });
         let index_status = if !intelligence.configured {
-            "The durable Intelligence Index cache is not enabled in this runtime.".to_string()
+            "Off. OriginLM asks RankLLMs for nothing.".to_string()
         } else if intelligence.models.is_empty() {
-            "No scores cached yet. RankLLMs sync runs on the runtime's background lane.".to_string()
+            match intelligence.last_error {
+                Some(_) => "No scores yet.".to_string(),
+                None => "No scores yet. OriginLM is asking RankLLMs for them.".to_string(),
+            }
         } else {
             format!(
                 "{} models · updated {}{}",
@@ -202,6 +205,21 @@ impl Desktop {
             .child(ds::panel_head(
                 "Intelligence Index (RankLLMs)",
                 Some(ds::caption("No key required · cached", &theme).into_any_element()),
+                &theme,
+            ))
+            .child(setting(
+                "Get scores from RankLLMs",
+                "Off by default. When on, OriginLM asks api.rankllms.com for its public list about four times a day. The request names no account, model or message of yours.",
+                Switch::new("fetch-scores")
+                    .checked(intelligence.configured)
+                    .on_change({
+                        let entity = entity.clone();
+                        move |enabled, _, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.set_fetch_scores(*enabled, cx);
+                            })
+                        }
+                    }),
                 &theme,
             ))
             .child(setting(
@@ -249,19 +267,21 @@ impl Desktop {
                     .border_t_1()
                     .border_color(theme.border)
                     .child(div().flex_1().min_w(px(240.)).child(ds::caption(index_status, &theme)))
-                    .child(
-                        Button::new("refresh-intelligence")
-                            .secondary()
-                            .label("Refresh now")
-                            .on_click({
-                                let entity = entity.clone();
-                                move |_, _, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.refresh_intelligence(cx);
-                                    })
-                                }
-                            }),
-                    ),
+                    .when(intelligence.configured, |row| {
+                        row.child(
+                            Button::new("refresh-intelligence")
+                                .secondary()
+                                .label("Refresh now")
+                                .on_click({
+                                    let entity = entity.clone();
+                                    move |_, _, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.refresh_intelligence(cx);
+                                        })
+                                    }
+                                }),
+                        )
+                    }),
             )
             .when_some(intelligence.last_error.clone(), |this, error| {
                 this.child(div().px(px(sp::LG)).pb(px(sp::MD)).child(ds::banner(

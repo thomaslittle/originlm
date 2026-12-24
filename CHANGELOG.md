@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Behavior change:** OriginLM no longer fetches model scores from `api.rankllms.com` without being asked. It did so every 6 hours as soon as it had a state folder. The fetch is now off until the person switches it on in Settings, or an administrator client calls `intelligence.configure` with `{"fetchScores":true}`. Scores saved earlier stay visible. `defaultSortForApps` may now be left out of that call.
+
 ## 0.1.0-alpha.32
 
 - **Behavior change:** feat(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is no longer refused. It runs on an `opencode serve` of its own, which no other session can use and which ends with the session and with the helper; nothing is added to the person's OpenCode service. The person's own tool servers are not started there unless `native_policy` was granted, and OpenCode's session and automation tools are forbidden there. After 5 minutes without a message that server stops, and the next message starts it again with the same conversation (not with `native_policy`). The chat uses the person's OpenCode sign-in and is in their OpenCode list as "<server names>: OriginLM chat" until it is closed. If the helper crashes or ends first, the next session with an app's tools removes it: only a chat whose id OriginLM wrote down itself, that no other helper uses, and that nobody else went on with.
