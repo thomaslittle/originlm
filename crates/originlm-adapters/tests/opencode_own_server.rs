@@ -1020,3 +1020,31 @@ async fn a_left_chat_goes_unless_the_person_went_on_with_it(world: &World) {
     next.close().await;
     assert!(notes().is_empty());
 }
+
+/// A host may pass the general configuration folder, such as `~/.config`.
+async fn settings_in_an_inner_folder_are_used(world: &World) {
+    let home = World::scope(world.root.path()).config_home;
+    std::fs::create_dir_all(home.join("opencode")).unwrap();
+    std::fs::rename(
+        home.join("opencode.json"),
+        home.join("opencode/opencode.json"),
+    )
+    .unwrap();
+    // The model is only in these settings.
+    let chat = Chat::new(world.open(Some("one"), false).await.unwrap());
+    chat.say("mark:inner call:originlm_one_look").await;
+    assert_eq!(*world.seen.ran.lock().unwrap(), ["one/look"]);
+    chat.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_persons_settings_are_found_in_an_inner_folder() {
+    settings_in_an_inner_folder_are_used(&World::new(python()).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires an installed OpenCode 2; uses no account and no provider"]
+async fn the_persons_settings_are_found_in_an_inner_folder_with_the_real_program() {
+    let executable = std::env::var_os("LAI_LIVE_OPENCODE2").expect("LAI_LIVE_OPENCODE2");
+    settings_in_an_inner_folder_are_used(&World::new(executable.into()).await).await;
+}
