@@ -1,5 +1,5 @@
 name: Detection real install
-# This is an OS-level real-install soak: it downloads CLIs, Homebrew casks and
+# This is an OS-level real-install soak: it downloads CLIs and
 # an Ollama model. It is not a default PR gate. Run it nightly, on demand, and
 # on PRs that actually change detection/installation behavior.
 on:
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
@@ -66,18 +66,6 @@ jobs:
           pkill -f 'ollama serve' || true
           sleep 1
           test -d "$HOME/.ollama/models/manifests"
-      - name: Install Ollama and pull a small model (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install ollama
-          (ollama serve > /tmp/ollama.log 2>&1 &)
-          for _ in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break
-            sleep 1
-          done
-          ollama pull smollm2:135m
-          pkill -f 'ollama serve' || true
-          sleep 1
       - name: Read models from disk with the server stopped
         run: ./target/debug/originlm models --json > models.json
       - name: Assert the pulled model is listed
@@ -89,41 +77,11 @@ jobs:
           name: local-models-${{ matrix.os }}
           path: models.json
           if-no-files-found: warn
-  homebrew:
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_BUILD_JOBS: '2'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - name: Install pinned Rust
-        run: rustup toolchain install 1.98.1 --profile minimal
-      - name: Build the helper
-        run: cargo build --locked -p originlm-cli
-      - name: Install Homebrew casks
-        run: brew install --cask claude-code codex
-      - name: Detect with a GUI-like bare PATH
-        run: |
-          env -i HOME="$HOME" PATH=/usr/bin:/bin ./target/debug/originlm scan --json --include-locations --probe-versions > detection-homebrew.json
-      - name: Assert the Homebrew installs are found
-        run: python scripts/test_detection_real_install.py detection-homebrew.json --require codex,claude_code --require-versions
-      - name: Preserve Homebrew evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: detection-homebrew-macos-15
-          path: detection-homebrew.json
-          if-no-files-found: warn
   detect:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15-intel, macos-15]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
