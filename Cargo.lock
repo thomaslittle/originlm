@@ -6666,7 +6666,7 @@ dependencies = [
 
 [[package]]
 name = "originlm"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "originlm-contracts",
  "originlm-control",
@@ -6682,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-adapters"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -6708,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-chatgpt-auth"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -6730,7 +6730,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-cli"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "chrono",
  "fs4",
@@ -6756,7 +6756,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-contracts"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "bigdecimal",
  "chrono",
@@ -6769,7 +6769,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-control"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "chrono",
  "crossterm",
@@ -6788,7 +6788,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-core"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "originlm-contracts",
  "serde",
@@ -6797,7 +6797,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-desktop"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "chrono",
  "gpui-kit",
@@ -6820,7 +6820,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-discovery"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "originlm-contracts",
  "originlm-platform",
@@ -6832,7 +6832,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-images"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -6850,7 +6850,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-kit"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "axum",
  "originlm-adapters",
@@ -6870,7 +6870,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-platform"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "file-id",
  "libc",
@@ -6881,7 +6881,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-runtime"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "base64 0.23.1",
  "originlm-contracts",
@@ -6892,7 +6892,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-service"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -6915,7 +6915,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-store"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "getrandom 0.4.4",
  "originlm-contracts",
@@ -6928,7 +6928,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-transports"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "async-stream",
  "axum",
@@ -6949,7 +6949,7 @@ dependencies = [
 
 [[package]]
 name = "originlm-update"
-version = "0.1.0-alpha.31"
+version = "0.1.0-alpha.32"
 dependencies = [
  "base64 0.23.1",
  "fs4",
