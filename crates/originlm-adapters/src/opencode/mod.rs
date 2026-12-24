@@ -1,5 +1,6 @@
 //! OpenCode gateway integration; only allowlisted metadata crosses the adapter boundary.
 pub mod catalog_v2;
+mod chat_notes;
 pub mod client;
 pub mod client_v2;
 mod region;
@@ -100,6 +101,8 @@ pub enum OwnTools {
 
 /// Open a session on the installed OpenCode client. 2.x uses the
 /// owner's local service API; 1.x keeps the kit-owned legacy server.
+/// `state_dir` is OriginLM's own; it notes there which chats it made in
+/// OpenCode, to remove those that a crash leaves.
 #[allow(clippy::too_many_arguments)]
 pub async fn open_session(
     executable: &Path,
@@ -111,6 +114,7 @@ pub async fn open_session(
     resume: Option<String>,
     host_mcp_servers: &[HostMcpServer],
     own_tools: OwnTools,
+    state_dir: Option<&Path>,
 ) -> Result<Box<dyn Agent>> {
     let refused = |message: &str| Err(DomainError::new(ErrorCode::CapabilityUnsupported, message));
     let allow_native_tools = match own_tools {
@@ -145,7 +149,7 @@ pub async fn open_session(
                 "OpenCode 2 text sessions do not support native resumption",
             ));
         }
-        return v2_service::open_session(
+        return v2_service::open_session_with(
             &executable,
             scope,
             model,
@@ -153,6 +157,10 @@ pub async fn open_session(
             workspace,
             host_mcp_servers,
             allow_native_tools,
+            v2_service::ToolChats {
+                notes: state_dir.map(|dir| dir.join("opencode-chats")),
+                ..Default::default()
+            },
         )
         .await;
     }

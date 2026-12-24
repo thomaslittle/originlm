@@ -330,6 +330,7 @@ async fn what_opencode_cannot_keep_to_is_refused_before_any_request() {
             None,
             &[],
             own_tools,
+            None,
         )
         .await
         .err()
