@@ -189,7 +189,10 @@ impl Desktop {
         let index_status = if !intelligence.configured {
             "Off. OriginLM asks RankLLMs for nothing.".to_string()
         } else if intelligence.models.is_empty() {
-            "No scores yet. They arrive within a few seconds.".to_string()
+            match intelligence.last_error {
+                Some(_) => "No scores yet.".to_string(),
+                None => "No scores yet. OriginLM is asking RankLLMs for them.".to_string(),
+            }
         } else {
             format!(
                 "{} models · updated {}{}",
