@@ -18,14 +18,14 @@
       "note": "GEMINI_CLI_HOME or ~/.gemini. Tokscale session files live in tmp/."
     },
     "antigravity-cli": {
-      "localAdapter": "antigravity",
-      "parity": "contained",
-      "note": "CLI conversations live under <gemini home>/antigravity-cli and follow GEMINI_CLI_HOME."
+      "localAdapter": null,
+      "parity": "intentionally-different",
+      "note": "OriginLM does not open Antigravity's folders: they hold its sign-in."
     },
     "antigravity-extension": {
-      "localAdapter": "antigravity",
-      "parity": "contained",
-      "note": "Extension databases stay under ~/.gemini/antigravity even when GEMINI_CLI_HOME is set."
+      "localAdapter": null,
+      "parity": "intentionally-different",
+      "note": "OriginLM does not open Antigravity's folders: they hold its sign-in."
     },
     "antigravity": {
       "localAdapter": "antigravity",

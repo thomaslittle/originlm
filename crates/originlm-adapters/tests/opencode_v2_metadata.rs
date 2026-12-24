@@ -1,15 +1,23 @@
 //! OpenCode 2 metadata fixtures; no installed client or credential is used.
 use axum::{Json, Router, extract::State, routing::get};
-use originlm_adapters::opencode::v2_service;
-use originlm_contracts::AuthState;
+use originlm_adapters::opencode::{self, OwnTools, v2_service};
+use originlm_contracts::{
+    AuthState, ConnectionMetadata, ErrorCode, HostMcpServer, Model, Observation,
+};
 use originlm_discovery::ProfileScope;
 use serde_json::{Value, json};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 #[derive(Clone)]
 struct Fixture {
     connections: Vec<Value>,
     go_connections: Vec<Value>,
     limits: Value,
+    /// How many reads of the model list answer empty before it is loaded.
+    cold_reads: Arc<AtomicUsize>,
 }
 
 async fn server(connections: Vec<Value>, limits: Value) -> (String, tokio::task::JoinHandle<()>) {
@@ -21,10 +29,20 @@ async fn server_with_go(
     go_connections: Vec<Value>,
     limits: Value,
 ) -> (String, tokio::task::JoinHandle<()>) {
+    cold_server(connections, go_connections, limits, 0).await
+}
+
+async fn cold_server(
+    connections: Vec<Value>,
+    go_connections: Vec<Value>,
+    limits: Value,
+    cold_reads: usize,
+) -> (String, tokio::task::JoinHandle<()>) {
     let state = Fixture {
         connections,
         go_connections,
         limits,
+        cold_reads: Arc::new(AtomicUsize::new(cold_reads)),
     };
     let app = Router::new()
         .route(
@@ -38,7 +56,14 @@ async fn server_with_go(
         )
         .route(
             "/api/model",
-            get(|State(_): State<Fixture>| async {
+            get(|State(s): State<Fixture>| async move {
+                if s
+                    .cold_reads
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    return Json(json!({"data":[]}));
+                }
                 Json(json!({"data":[
                     {"id":"console-model","providerID":"opencode","name":"Console model","enabled":true,"capabilities":{"input":["text"],"output":["text"],"tools":false},"variants":[],"limit":{}}
                 ]}))
@@ -61,10 +86,6 @@ async fn server_with_go(
             get(|State(s): State<Fixture>| async move {
                 Json(json!({"data":s.limits}))
             }),
-        )
-        .route(
-            "/api/experimental/mcp/{alias}",
-            get(|| async { axum::http::StatusCode::NOT_FOUND }),
         )
         .with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -213,4 +234,141 @@ async fn no_connection_remains_unknown() {
     .unwrap();
     assert!(metadata.auth.value().is_none());
     server.abort();
+}
+
+fn app_tools() -> HostMcpServer {
+    HostMcpServer {
+        name: "fixture".into(),
+        url: "http://127.0.0.1:7000/mcp".into(),
+        bearer_token: "token".repeat(8),
+        allowed_tools: vec!["look".into()],
+    }
+}
+
+fn model() -> Model {
+    Model {
+        id: "model".into(),
+        route_id: "route".into(),
+        native_id: "native".into(),
+        name: "Native".into(),
+        revision: "r".into(),
+        is_default: true,
+        capabilities: vec![],
+        options: vec![],
+        context_window: Observation::unknown("fixture"),
+    }
+}
+
+/// The person's service; it keeps every request it receives.
+async fn service() -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let kept = requests.clone();
+    let app = Router::new().fallback(move |request: axum::extract::Request| {
+        let kept = kept.clone();
+        async move {
+            kept.lock()
+                .unwrap()
+                .push(format!("{} {}", request.method(), request.uri().path()));
+            Json(json!({"data": []}))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, requests)
+}
+
+/// When the server of its own cannot start, the session fails. It never goes
+/// to the person's service instead.
+#[tokio::test]
+async fn a_session_with_app_tools_never_falls_back_to_the_persons_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, requests) = service().await;
+    write_descriptor(dir.path(), &url);
+    for native_tools in [false, true] {
+        let error = v2_service::open_session(
+            &dir.path().join("no-such-opencode"),
+            Some(&scope(dir.path())),
+            model(),
+            "opencode".into(),
+            dir.path().to_owned(),
+            &[app_tools()],
+            native_tools,
+        )
+        .await
+        .err()
+        .expect("there is no OpenCode to start");
+        assert_eq!(error.code, ErrorCode::RuntimeMissing);
+    }
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn what_opencode_cannot_keep_to_is_refused_before_any_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, requests) = service().await;
+    write_descriptor(dir.path(), &url);
+    for (own_tools, message) in [
+        (
+            OwnTools::WorkspaceWrite,
+            "OpenCode cannot be limited to changing files in this folder yet",
+        ),
+        (
+            OwnTools::Reviewed,
+            "OpenCode cannot ask this app before it uses a tool yet",
+        ),
+    ] {
+        // Refused before the version is read, so for OpenCode 1 and 2 alike;
+        // this executable does not exist and would fail with another code.
+        let error = opencode::open_session(
+            &dir.path().join("no-such-opencode"),
+            Some(&scope(dir.path())),
+            model(),
+            "opencode".into(),
+            dir.path().to_owned(),
+            false,
+            None,
+            &[],
+            own_tools,
+            None,
+        )
+        .await
+        .err()
+        .expect("the session must be refused");
+        assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
+        assert_eq!(error.message, message);
+    }
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+async fn probe_cold(cold_reads: usize) -> originlm_contracts::Result<ConnectionMetadata> {
+    let (url, server) = cold_server(
+        vec![],
+        vec![json!({"type":"credential","id":"go","label":"Go","method":"key"})],
+        json!({}),
+        cold_reads,
+    )
+    .await;
+    let root = tempfile::tempdir().unwrap();
+    write_descriptor(root.path(), &url);
+    let outcome = v2_service::probe_scoped(
+        Some(&scope(root.path())),
+        "connection",
+        "route",
+        "opencode v2.6.4",
+    )
+    .await;
+    server.abort();
+    outcome
+}
+
+#[tokio::test]
+async fn a_cold_service_is_asked_again_until_its_models_are_loaded() {
+    assert!(!probe_cold(2).await.unwrap().models.is_empty());
+}
+
+#[tokio::test]
+async fn a_signed_in_service_without_models_is_a_failed_look_not_an_empty_list() {
+    let error = probe_cold(usize::MAX).await.unwrap_err();
+    assert!(error.message.contains("has not loaded its models yet"));
 }

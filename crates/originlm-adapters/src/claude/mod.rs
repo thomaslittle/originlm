@@ -1,6 +1,6 @@
 pub mod client;
 pub mod launch;
-pub use launch::probe;
+pub use launch::{probe, probe_with_usage};
 mod metadata;
 mod usage;
 pub use metadata::parse_metadata;

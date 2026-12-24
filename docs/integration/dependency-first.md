@@ -158,7 +158,10 @@ let mut ai = LocalAi::start_with(StartOptions {
 used to impersonate Codex/Claude/OpenCode discovery or metadata adapters. An
 OpenCode scope requires all three roots: `config_home` maps to
 `OPENCODE_CONFIG_DIR`, `data_home` to `XDG_DATA_HOME`, and `state_home` to
-`XDG_STATE_HOME`. Its `connections.probe` reads or starts only that account's
+`XDG_STATE_HOME`. `config_home` is the folder that holds `opencode.json`
+itself, such as `~/.config/opencode`; the other two are the folders above
+OpenCode's own, such as `~/.local/share`. If `config_home` holds no settings but
+its `opencode` folder does, OpenCode gets that one. Its `connections.probe` reads or starts only that account's
 service descriptor; it never falls back to the process-global OpenCode service.
 
 Tauri and GPUI use this crate. `LocalAi` also exposes `call`, `scan` and
@@ -278,6 +281,6 @@ temporary directory with an owner-restricted, per-process name.
 ## Publishing
 
 Registry publication is handled by the gated release workflows. The packages are
-published on npm (`originlm@alpha` `0.1.0-alpha.30`, Linux x64/arm64 and Windows x64), PyPI (`0.1.0a30`), and crates.io (`0.1.0-alpha.30`); the preparation workflow itself still produces
+published on npm (`originlm@alpha` `0.1.0-alpha.32`, Linux x64/arm64 and Windows x64), PyPI (`0.1.0a32`), and crates.io (`0.1.0-alpha.32`); the preparation workflow itself still produces
 unsigned local artifacts only and has no publication authority. See
 [release gates](../release/PUBLISHING.md).

@@ -136,7 +136,7 @@ pub fn build_service_with_cursor_usage(
     declarations: Arc<BillingDeclarations>,
     state_dir: Option<std::path::PathBuf>,
     chatgpt: Option<(Arc<AuthManager>, String)>,
-    cursor_usage: bool,
+    reads_usage: bool,
 ) -> Arc<NativeService> {
     let metadata_registry = registry.clone();
     let metadata_native = native_registry.clone();
@@ -161,7 +161,7 @@ pub fn build_service_with_cursor_usage(
                     native_profile,
                     native_browser,
                     chatgpt,
-                    cursor_usage,
+                    reads_usage,
                 )
                 .await?;
                 declarations.apply(&provider, &mut report);
@@ -196,7 +196,7 @@ async fn probe_metadata(
     native_profile: Option<originlm_adapters::native_clients::config::NativeProfile>,
     native_browser: Option<std::path::PathBuf>,
     chatgpt: Option<(Arc<AuthManager>, String)>,
-    cursor_usage: bool,
+    reads_usage: bool,
 ) -> originlm_contracts::Result<originlm_contracts::ConnectionMetadata> {
     located.validate_executable()?;
     if located.provider_id == "codex_managed" {
@@ -258,21 +258,6 @@ async fn probe_metadata(
         )
         .await;
     }
-    if located.provider_id == "antigravity"
-        && located.executable.is_none()
-        && originlm_adapters::antigravity_login::owner(&located.profile_home).is_some()
-    {
-        let (pools, tier, diagnostics) =
-            originlm_adapters::plan_usage::antigravity(&located.profile_home, &connection, &route)
-                .await;
-        let mut metadata =
-            originlm_adapters::plan_usage::empty_metadata(&connection, &route, diagnostics);
-        metadata.quota_pools = pools;
-        if let Some(tier) = tier {
-            metadata.plan = tier;
-        }
-        return Ok(metadata);
-    }
     // A discovered ACP client is already an installed native profile. Probe it
     // with the same adapter instead of requiring a hand-authored
     // --native-profiles file; T3 Code does the equivalent through its ACP
@@ -280,15 +265,6 @@ async fn probe_metadata(
     if let Some(provider) = NativeProvider::from_id(&located.provider_id)
         && let Some(executable) = located.executable.clone()
     {
-        // The Antigravity ACP server is installed into its own profile home;
-        // the generic discovery root points at the CLI profile instead.
-        let mut located = located;
-        if provider == NativeProvider::Antigravity
-            && executable.file_name().and_then(|name| name.to_str()) == Some("agy_acp_server.par")
-            && let Some(parent) = executable.parent()
-        {
-            located.profile_home = parent.to_path_buf();
-        }
         let profile = NativeProfile {
             id: connection.clone(),
             label: provider.id().to_owned(),
@@ -325,6 +301,7 @@ async fn probe_metadata(
     }
     match located.provider_id.as_str() {
         "codex" => codex::probe(located, connection, route).await,
+        "claude_code" if reads_usage => claude::probe_with_usage(located, connection, route).await,
         "claude_code" => claude::probe(located, connection, route).await,
         "grok" => originlm_adapters::grok::probe(located, connection, route).await,
         "opencode" => {
@@ -346,11 +323,20 @@ async fn probe_metadata(
             originlm_adapters::muse::probe(&executable, &connection, &route).await
         }
         "cursor" => {
-            originlm_adapters::cursor::probe(located, &connection, &route, cursor_usage).await
+            originlm_adapters::cursor::probe(located, &connection, &route, reads_usage).await
         }
         "kiro" => originlm_adapters::kiro::probe(located, &connection, &route).await,
-        "github_copilot" => originlm_adapters::plan_usage::copilot(&connection, &route).await,
-        "pi" => originlm_adapters::plan_usage::pi(&located.profile_home, &connection, &route).await,
+        // Neither reports usage to other programs.
+        "github_copilot" => Ok(originlm_adapters::plan_usage::empty_metadata(
+            &connection,
+            &route,
+            vec!["COPILOT_USAGE_NOT_REPORTED".into()],
+        )),
+        "pi" => Ok(originlm_adapters::plan_usage::empty_metadata(
+            &connection,
+            &route,
+            vec!["PI_USAGE_NOT_REPORTED".into()],
+        )),
         _ => Err(DomainError::new(
             ErrorCode::CapabilityUnsupported,
             "No metadata adapter registered",
@@ -371,6 +357,7 @@ fn build_execution(
         .cloned()
         .collect::<BTreeSet<_>>();
     native_connections.extend(declarations.native_execution_connections());
+    let notes_dir = state_dir.clone();
     let service = match state_dir {
         Some(dir) => service.with_persistent_resume(
             dir,
@@ -415,6 +402,7 @@ fn build_execution(
                     &input.located,
                 );
                 let native_browser = execution_native.browser_blocker.clone();
+                let notes_dir = notes_dir.clone();
                 Box::pin(async move {
                     // A resumed native conversation already has its history. Only a
                     // fresh provider session receives the handoff.
@@ -556,6 +544,15 @@ fn build_execution(
                                 "Native executable unavailable",
                             )
                         })?;
+                        let own_tools = if input.review_requests {
+                            originlm_adapters::opencode::OwnTools::Reviewed
+                        } else if input.writable {
+                            originlm_adapters::opencode::OwnTools::WorkspaceWrite
+                        } else if input.native_policy {
+                            originlm_adapters::opencode::OwnTools::Everything
+                        } else {
+                            originlm_adapters::opencode::OwnTools::Forbidden
+                        };
                         return originlm_adapters::opencode::open_session(
                             &executable,
                             input.located.scope.as_ref(),
@@ -565,7 +562,8 @@ fn build_execution(
                             input.persistent,
                             input.native_resume,
                             &input.host_mcp_servers,
-                            input.writable || input.native_policy,
+                            own_tools,
+                            notes_dir.as_deref(),
                         )
                         .await
                         .map(|agent| seed_native(agent, prior.clone()));
@@ -620,6 +618,7 @@ fn build_execution(
                             input.workspace,
                             &input.host_mcp_servers,
                             input.native_policy,
+                            input.review_requests,
                         )?;
                         let host =
                             originlm_adapters::host_mcp::HostTools::new(&input.host_mcp_servers);

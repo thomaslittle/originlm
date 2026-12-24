@@ -1,9 +1,11 @@
 //! OpenCode gateway integration; only allowlisted metadata crosses the adapter boundary.
 pub mod catalog_v2;
+mod chat_notes;
 pub mod client;
 pub mod client_v2;
 mod region;
 pub mod server;
+mod tool_chat;
 pub mod v2_service;
 mod version;
 use crate::process::{LaunchSpec, capture};
@@ -18,14 +20,32 @@ use std::{
     time::Duration,
 };
 
+/// The folder in which OpenCode reads the person's settings. It is the given one,
+/// or `opencode` in it when only that has settings: then the given one is a
+/// general configuration folder such as `~/.config`.
+fn settings_folder(config_home: &Path) -> PathBuf {
+    let has_settings = |folder: &Path| {
+        ["opencode.json", "opencode.jsonc", "config.json"]
+            .iter()
+            .any(|name| folder.join(name).is_file())
+    };
+    let inner = config_home.join("opencode");
+    if has_settings(&inner) && !has_settings(config_home) {
+        inner
+    } else {
+        config_home.to_owned()
+    }
+}
+
 /// Environment for an exact OpenCode account. Global account roots are never
 /// inherited; only executable/temp lookup variables come from the process.
 pub(crate) fn scope_environment(scope: &ProfileScope) -> BTreeMap<OsString, OsString> {
     let mut environment = BTreeMap::new();
+    let settings = settings_folder(&scope.config_home);
     for (key, value) in [
         ("HOME", &scope.config_home),
         ("USERPROFILE", &scope.config_home),
-        ("OPENCODE_CONFIG_DIR", &scope.config_home),
+        ("OPENCODE_CONFIG_DIR", &settings),
         ("XDG_CONFIG_HOME", &scope.config_home),
         ("XDG_DATA_HOME", &scope.data_home),
         ("XDG_STATE_HOME", &scope.state_home),
@@ -64,8 +84,25 @@ fn invalid() -> DomainError {
     )
 }
 
-/// Open a text-only session on the installed OpenCode client. 2.x uses the
+/// What a session may do with OpenCode's own tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnTools {
+    Forbidden,
+    /// Change files in the workspace and nothing else. OpenCode cannot be held
+    /// to that yet, so such a session is refused and not given everything.
+    WorkspaceWrite,
+    /// `reviewRequests`: the app decides about each request. OpenCode's
+    /// requests do not reach the app yet, so such a session is refused, in
+    /// every permission mode.
+    Reviewed,
+    /// The separately granted `native_policy`: every tool OpenCode has.
+    Everything,
+}
+
+/// Open a session on the installed OpenCode client. 2.x uses the
 /// owner's local service API; 1.x keeps the kit-owned legacy server.
+/// `state_dir` is OriginLM's own; it notes there which chats it made in
+/// OpenCode, to remove those that a crash leaves.
 #[allow(clippy::too_many_arguments)]
 pub async fn open_session(
     executable: &Path,
@@ -76,8 +113,20 @@ pub async fn open_session(
     persistent: bool,
     resume: Option<String>,
     host_mcp_servers: &[HostMcpServer],
-    allow_native_tools: bool,
+    own_tools: OwnTools,
+    state_dir: Option<&Path>,
 ) -> Result<Box<dyn Agent>> {
+    let refused = |message: &str| Err(DomainError::new(ErrorCode::CapabilityUnsupported, message));
+    let allow_native_tools = match own_tools {
+        OwnTools::Forbidden => false,
+        OwnTools::Everything => true,
+        OwnTools::WorkspaceWrite => {
+            return refused("OpenCode cannot be limited to changing files in this folder yet");
+        }
+        OwnTools::Reviewed => {
+            return refused("OpenCode cannot ask this app before it uses a tool yet");
+        }
+    };
     // The discovered command can be an npm/PowerShell shim. Execution must use
     // the native binary for the version probe and the session transport; the
     // bounded process layer refuses wrappers by design.
@@ -100,7 +149,7 @@ pub async fn open_session(
                 "OpenCode 2 text sessions do not support native resumption",
             ));
         }
-        return v2_service::open_session(
+        return v2_service::open_session_with(
             &executable,
             scope,
             model,
@@ -108,6 +157,10 @@ pub async fn open_session(
             workspace,
             host_mcp_servers,
             allow_native_tools,
+            v2_service::ToolChats {
+                notes: state_dir.map(|dir| dir.join("opencode-chats")),
+                ..Default::default()
+            },
         )
         .await;
     }
@@ -360,4 +413,35 @@ pub fn catalog(
         });
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_are_found_in_either_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_owned();
+        let inner = home.join("opencode");
+        let scope = ProfileScope {
+            config_home: home.clone(),
+            data_home: home.join("data"),
+            state_home: home.join("state"),
+        };
+        let chosen = || {
+            let environment = scope_environment(&scope);
+            assert_eq!(environment[&OsString::from("XDG_CONFIG_HOME")], home);
+            PathBuf::from(&environment[&OsString::from("OPENCODE_CONFIG_DIR")])
+        };
+        // No settings yet: never the folder of the whole computer's account.
+        assert_eq!(chosen(), home);
+        std::fs::create_dir(&inner).unwrap();
+        assert_eq!(chosen(), home);
+        std::fs::write(inner.join("opencode.jsonc"), "{}").unwrap();
+        assert_eq!(chosen(), inner);
+        // The exact folder, as documented, wins.
+        std::fs::write(home.join("opencode.json"), "{}").unwrap();
+        assert_eq!(chosen(), home);
+    }
 }

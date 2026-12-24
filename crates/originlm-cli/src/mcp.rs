@@ -43,7 +43,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "usage",
             "title": "Provider plan usage",
-            "description": "Every AI provider and profile OriginLM detects on this machine, with plan usage wherever a usage source exists (Claude Code, Codex, Cursor, OpenCode, Muse, Grok, Antigravity, Gemini CLI, GitHub Copilot, Pi): percent used and remaining per window (5-hour, weekly, model-specific, monthly credits), reset times, account and plan. Reads the providers' own usage endpoints through their installed clients; never starts a model turn. Each provider says whether its numbers are live or cached and how old they are. A detected provider without a usage source is still listed and marked so. A missing window is unknown, not zero.",
+            "description": "Every AI provider and profile OriginLM detects on this machine, with plan usage wherever a usage source exists (Claude Code, Codex, Cursor, OpenCode, Muse, Grok, Gemini CLI, GitHub Copilot, Pi): percent used and remaining per window (5-hour, weekly, model-specific, monthly credits), reset times, account and plan. Reads the providers' own usage endpoints through their installed clients; never starts a model turn. Each provider says whether its numbers are live or cached and how old they are. A detected provider without a usage source is still listed and marked so. A missing window is unknown, not zero.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -546,44 +546,19 @@ fn reading_missing_reason(row: &Value) -> Option<String> {
         "Muse reports usage only after this login has run a turn".to_owned()
     } else if has("METADATA_RUNTIME_MISSING") {
         "this installation's runtime is missing".to_owned()
-    } else if has("GEMINI_API_KEY_AUTH_NO_QUOTA") {
-        "Gemini CLI signs in with a Gemini API key here; that is metered and Google publishes no usage endpoint for a key".to_owned()
-    } else if has("GEMINI_VERTEX_AUTH_NO_QUOTA") {
-        "Gemini CLI uses Vertex AI here; usage is billed in Google Cloud, not as a plan quota"
-            .to_owned()
-    } else if has("GEMINI_LOGIN_EXPIRED") {
-        "Gemini CLI's saved login has expired; run gemini once to refresh it".to_owned()
-    } else if has("GEMINI_LOGIN_NOT_FOUND") {
-        "no saved Gemini CLI login".to_owned()
     } else if has("METADATA_READ_TIMEOUT") || has("USAGE_READ_FAILED_Timeout") {
         "the client did not answer in time; try olm usage --refresh".to_owned()
-    } else if has("COPILOT_GH_LOGIN_UNAVAILABLE") {
-        "sign in with `gh auth login` to read Copilot usage".to_owned()
-    } else if has("COPILOT_USAGE_REQUEST_FAILED") {
-        "GitHub did not return Copilot usage for the gh login".to_owned()
-    } else if has("PI_NO_SAVED_LOGINS") {
-        "Pi has no saved logins".to_owned()
-    } else if let Some(name) = codes.iter().find_map(|c| {
-        c.strip_prefix("PI_")
-            .and_then(|c| c.strip_suffix("_NO_USAGE_SOURCE"))
-    }) {
-        format!(
-            "Pi login `{}` has no usage source",
-            name.to_ascii_lowercase()
-        )
-    } else if has("ANTIGRAVITY_DIRECT_LOGIN_AVAILABLE") {
-        "skipped because a native Antigravity login is available".to_owned()
-    } else if has("ANTIGRAVITY_T3_LOGIN_EXPIRED") {
-        "the saved T3 Code login has expired; open T3 Code to renew it".to_owned()
-    } else if has("ANTIGRAVITY_IDE_LOGIN_EXPIRED") {
-        "the Antigravity app's saved login has expired; open Antigravity to renew it".to_owned()
-    } else if has("ANTIGRAVITY_LOGIN_EXPIRED") {
-        "Antigravity's saved login has expired; open the agy CLI to renew it".to_owned()
-    } else if has("ANTIGRAVITY_CREDENTIAL") {
-        "no saved Antigravity login for this profile".to_owned()
+    } else if has("COPILOT_USAGE_NOT_REPORTED") {
+        "GitHub Copilot does not report usage to other programs".to_owned()
+    } else if has("PI_USAGE_NOT_REPORTED") {
+        "Pi does not report usage to other programs".to_owned()
+    } else if has("CURSOR_USAGE_NOT_REPORTED") {
+        "Cursor does not report usage to other programs".to_owned()
+    } else if has("ACCOUNT_QUOTA_NOT_REPORTED_BY_ACP") {
+        "Gemini CLI does not report usage to other programs".to_owned()
     } else if has("GROK_BILLING_UNAVAILABLE") {
         "Grok did not answer its billing request".to_owned()
-    } else if has("CURSOR_SESSION_TOKEN_UNAVAILABLE") || has("CURSOR_CLI_NOT_SIGNED_IN") {
+    } else if has("CURSOR_CLI_NOT_SIGNED_IN") {
         "Cursor is not signed in".to_owned()
     } else if row["auth"] == "unauthenticated" {
         "not signed in".to_owned()
@@ -674,25 +649,6 @@ pub fn usage_report(
             .unwrap_or_default();
         if let Some(ProbeOutcome::Failed(_, codes)) = probe {
             diagnostics.extend(codes.iter().map(|code| json!(code)));
-        }
-        // A previous quota snapshot cannot stand in for a missing login or
-        // for a fallback that was intentionally skipped.
-        if provider == "antigravity"
-            && diagnostics.iter().any(|code| {
-                matches!(
-                    code.as_str(),
-                    Some(
-                        "ANTIGRAVITY_DIRECT_LOGIN_AVAILABLE"
-                            | "ANTIGRAVITY_CREDENTIAL_NOT_FOUND"
-                            | "ANTIGRAVITY_LOGIN_EXPIRED"
-                            | "ANTIGRAVITY_IDE_LOGIN_EXPIRED"
-                            | "ANTIGRAVITY_T3_LOGIN_EXPIRED"
-                    )
-                )
-            })
-        {
-            windows.clear();
-            oldest = None;
         }
         let age = oldest.map(|observed| (now - observed).num_seconds().max(0));
         let probe_ok = matches!(probe, Some(ProbeOutcome::Ok(_)));
@@ -1213,31 +1169,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn antigravity_auth_diagnostics_hide_cached_quota() {
-        for diagnostic in [
-            "ANTIGRAVITY_DIRECT_LOGIN_AVAILABLE",
-            "ANTIGRAVITY_CREDENTIAL_NOT_FOUND",
-        ] {
-            let mut state = snapshot();
-            state["connections"][1]["providerId"] = json!("antigravity");
-            state["connections"][1]["diagnostics"] = json!([diagnostic]);
-            let granted = BTreeSet::from(["antigravity".into()]);
-            let now = "2026-11-11T16:00:00Z".parse().unwrap();
-            let report = usage_report(
-                &state,
-                &granted,
-                Some(&granted),
-                &Default::default(),
-                now,
-                now,
-                false,
-            );
-            assert_eq!(report["providers"][0]["data"]["state"], "unavailable");
-            assert_eq!(report["providers"][0]["windows"], json!([]));
-        }
-    }
-
     fn wanted() -> BTreeSet<String> {
         ["claude_code", "codex"].map(String::from).into()
     }
@@ -1452,7 +1383,10 @@ mod tests {
     fn rows_without_a_reading_say_why_from_the_adapter_diagnostics() {
         let row = |diagnostics: &[&str], auth: &str| json!({"data":{"state":"unavailable"},"auth":auth,"diagnostics":diagnostics});
         for (codes, expected) in [
-            (&["GEMINI_API_KEY_AUTH_NO_QUOTA"][..], "Gemini API key"),
+            (
+                &["ACCOUNT_QUOTA_NOT_REPORTED_BY_ACP"][..],
+                "Gemini CLI does not report usage",
+            ),
             (
                 &["USAGE_NOT_YET_OBSERVED"],
                 "only after this login has run a turn",
@@ -1464,11 +1398,11 @@ mod tests {
                 ],
                 "runtime is missing",
             ),
-            (&["COPILOT_GH_LOGIN_UNAVAILABLE"], "gh auth login"),
             (
-                &["PI_RADIUS_NO_USAGE_SOURCE"],
-                "Pi login `radius` has no usage source",
+                &["COPILOT_USAGE_NOT_REPORTED"],
+                "GitHub Copilot does not report usage",
             ),
+            (&["PI_USAGE_NOT_REPORTED"], "Pi does not report usage"),
             (
                 &["USAGE_UNAVAILABLE", "USAGE_READ_FAILED_Timeout"],
                 "did not answer in time",
@@ -1494,11 +1428,11 @@ mod tests {
     fn a_failed_read_keeps_the_adapter_reason_codes() {
         assert_eq!(
             detail_codes(
-                "Native client timed out [NATIVE_SESSION_METADATA_NO_INFERENCE,GEMINI_API_KEY_AUTH_NO_QUOTA]"
+                "Native client timed out [NATIVE_SESSION_METADATA_NO_INFERENCE,USAGE_NOT_YET_OBSERVED]"
             ),
             [
                 "NATIVE_SESSION_METADATA_NO_INFERENCE",
-                "GEMINI_API_KEY_AUTH_NO_QUOTA"
+                "USAGE_NOT_YET_OBSERVED"
             ]
         );
         // Only well-formed codes are taken; ordinary text is not.
@@ -1508,14 +1442,11 @@ mod tests {
         let mut probes = BTreeMap::new();
         probes.insert(
             "conn-codex-2".to_owned(),
-            ProbeOutcome::Failed(
-                "TIMEOUT".into(),
-                vec!["GEMINI_API_KEY_AUTH_NO_QUOTA".into()],
-            ),
+            ProbeOutcome::Failed("TIMEOUT".into(), vec!["USAGE_NOT_YET_OBSERVED".into()]),
         );
         let report = usage_report(&snapshot(), &wanted(), None, &probes, now, now, false);
         let text = status_without_reading(row(&report, "conn-codex-2"));
-        assert!(text.contains("Gemini API key"), "{text}");
+        assert!(text.contains("after this login has run a turn"), "{text}");
     }
 
     #[test]

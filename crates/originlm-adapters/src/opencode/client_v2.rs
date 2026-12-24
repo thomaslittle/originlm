@@ -16,6 +16,12 @@ fn invalid() -> DomainError {
         "OpenCode 2 returned an invalid text session event",
     )
 }
+fn stopped() -> DomainError {
+    DomainError::new(
+        ErrorCode::ProviderUnavailable,
+        "OpenCode stopped before the answer was complete",
+    )
+}
 fn safe_id(value: &Value) -> Result<String> {
     value
         .as_str()
@@ -29,20 +35,42 @@ fn safe_id(value: &Value) -> Result<String> {
         .ok_or_else(invalid)
 }
 /// Open an explicitly supplied endpoint; does not discover credentials or spawn.
-/// Persistent resume and image input are deliberately unadvertised. `mcp_names`
-/// are host MCP servers already attached to this location; they are detached
-/// when the session closes.
-#[allow(clippy::too_many_arguments)]
+/// Persistent resume and image input are deliberately unadvertised.
 pub async fn open(
     endpoint: Endpoint,
     model: Model,
     provider: String,
     permissions: Value,
-    mcp_names: Vec<String>,
     directory: String,
 ) -> Result<Box<dyn Agent>> {
+    let title = "OriginLM text session";
+    let tools = BTreeMap::new();
+    let client = open_with_tools(
+        endpoint,
+        model,
+        provider,
+        permissions,
+        directory,
+        title,
+        tools,
+    )
+    .await?;
+    Ok(Box::new(client))
+}
+/// Like [`open`], for a session with an app's own tools. `title` is what the
+/// person sees in OpenCode's list. `app_tools` maps the name OpenCode gives a
+/// tool to the name reported to the app.
+pub(super) async fn open_with_tools(
+    endpoint: Endpoint,
+    model: Model,
+    provider: String,
+    permissions: Value,
+    directory: String,
+    title: &str,
+    app_tools: BTreeMap<String, String>,
+) -> Result<Client> {
     let selected = json!({"providerID":provider,"id":model.native_id});
-    let response = endpoint.json("api/session", Some(json!({"title":"OriginLM text session", "location":{"directory":directory}, "model":selected, "permissions":permissions}))).await?;
+    let response = endpoint.json("api/session", Some(json!({"title":title, "location":{"directory":directory}, "model":selected, "permissions":permissions}))).await?;
     let session = &response["data"];
     let id = safe_id(&session["id"])?;
     // The service adds its default variant to the returned model; compare the
@@ -63,8 +91,12 @@ pub async fn open(
     let tools_allowed = permissions
         .as_array()
         .is_some_and(|rules| rules.iter().any(|rule| rule["effect"] == "allow"));
-    Ok(Box::new(Client {
+    let every_tool = permissions[0]["effect"] == "allow";
+    Ok(Client {
+        marked: !app_tools.is_empty(),
         tools_allowed,
+        every_tool,
+        app_tools,
         endpoint,
         id: Some(id),
         model,
@@ -73,12 +105,15 @@ pub async fn open(
         closing: false,
         seen_messages: BTreeSet::new(),
         last_durable_sequence: None,
-        mcp_names,
-        directory,
-    }))
+    })
 }
-struct Client {
+pub(super) struct Client {
     tools_allowed: bool,
+    /// OpenCode's own tools are allowed too (`native_policy`).
+    every_tool: bool,
+    app_tools: BTreeMap<String, String>,
+    /// The messages of this chat get an id that shows whose they are.
+    marked: bool,
     endpoint: Endpoint,
     id: Option<String>,
     model: Model,
@@ -87,8 +122,6 @@ struct Client {
     closing: bool,
     seen_messages: BTreeSet<String>,
     last_durable_sequence: Option<u64>,
-    mcp_names: Vec<String>,
-    directory: String,
 }
 #[derive(Default)]
 struct Block {
@@ -97,6 +130,22 @@ struct Block {
     started: bool,
 }
 impl Client {
+    /// Goes on with the same conversation on another server.
+    pub(super) fn move_to(&mut self, endpoint: Endpoint) {
+        self.endpoint = endpoint;
+    }
+    pub(super) fn session(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+    /// There is still a conversation to go on with.
+    pub(super) fn is_open(&self) -> bool {
+        self.id.is_some()
+    }
+    /// Ends the use of the conversation; the caller removes it.
+    pub(super) fn leave(&mut self) -> Option<String> {
+        self.closing = true;
+        self.id.take()
+    }
     async fn interrupt(&self, id: &str) {
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
@@ -145,8 +194,12 @@ impl Client {
             _=cx.cancelled()=>return Err(DomainError::new(ErrorCode::Cancelled,"Session cancelled")),
         };
         let prompt_path = format!("api/session/{id}/prompt");
+        let mut message = json!({"text":prompt});
+        if self.marked {
+            message["id"] = json!(super::chat_notes::message_id()?);
+        }
         let response = tokio::select! {
-            result=self.endpoint.action(&prompt_path,&[],json!({"text":prompt}))=>result?,
+            result=self.endpoint.action(&prompt_path,&[],message)=>result?,
             _=cx.cancelled()=>return Err(DomainError::new(ErrorCode::Cancelled,"Session cancelled")),
         };
         if response["data"]["sessionID"] != id {
@@ -159,11 +212,12 @@ impl Client {
         let mut total = 0usize;
         let mut messages = BTreeSet::new();
         let mut ordinals: BTreeMap<String, u64> = BTreeMap::new();
+        let mut calls: BTreeMap<String, String> = BTreeMap::new();
         loop {
             let line=tokio::select! {
-                line=tokio::time::timeout(Duration::from_secs(45),stream.line())=>line.map_err(|_|DomainError::new(ErrorCode::Timeout,"OpenCode 2 event stream was silent"))??,
+                line=tokio::time::timeout(Duration::from_secs(45),stream.line())=>line.map_err(|_|DomainError::new(ErrorCode::Timeout,"OpenCode 2 event stream was silent"))?.map_err(|error|if error.code==ErrorCode::ProviderUnavailable{stopped()}else{error})?,
                 _=cx.cancelled()=>return Err(DomainError::new(ErrorCode::Cancelled,"Session cancelled")),
-            }.ok_or_else(invalid)?;
+            }.ok_or_else(stopped)?;
             if let Some(part) = line.strip_prefix("data:") {
                 if !data.is_empty() {
                     data.push('\n');
@@ -184,6 +238,7 @@ impl Client {
             if body["sessionID"] != id {
                 continue;
             }
+            cx.alive();
             if matches!(
                 kind,
                 "session.execution.started"
@@ -233,6 +288,42 @@ impl Client {
                 continue;
             }
             match kind {
+                "session.tool.input.started" => {
+                    if let (Some(call), Some(name)) = (body["id"].as_str(), body["name"].as_str()) {
+                        if calls.len() >= 1024 || call.len() > 256 || name.len() > 256 {
+                            return Err(invalid());
+                        }
+                        calls.insert(call.into(), name.into());
+                    }
+                }
+                "session.tool.called" | "session.tool.success" | "session.tool.failed" => {
+                    let Some(name) = body["id"].as_str().and_then(|call| calls.get(call)) else {
+                        continue;
+                    };
+                    let reported = match self.app_tools.get(name) {
+                        Some(reported) => reported.clone(),
+                        None if self.every_tool => name.clone(),
+                        // The rules forbid it, and OpenCode answers the model
+                        // that there is no such tool. If one ran all the same,
+                        // the rules did not hold: stop.
+                        None if kind == "session.tool.success" => {
+                            return Err(DomainError::new(
+                                ErrorCode::IntegrationRestricted,
+                                "OpenCode 2 ran a tool this session does not allow",
+                            ));
+                        }
+                        None => continue,
+                    };
+                    cx.emit(EventPayload::Tool {
+                        name: reported,
+                        status: match kind {
+                            "session.tool.called" => "started",
+                            "session.tool.success" => "completed",
+                            _ => "failed",
+                        }
+                        .into(),
+                    })?;
+                }
                 "session.text.started" | "session.text.delta" | "session.text.ended" => {
                     let key = (
                         safe_id(&body["assistantMessageID"])?,
@@ -396,15 +487,6 @@ impl Agent for Client {
                     .await?;
                 // A failed or dropped DELETE future must retain retry ownership.
                 self.id = None;
-            }
-            for name in std::mem::take(&mut self.mcp_names) {
-                let _ = self
-                    .endpoint
-                    .delete(
-                        &format!("api/experimental/mcp/{name}"),
-                        &[("location[directory]", self.directory.as_str())],
-                    )
-                    .await;
             }
             Ok(())
         })

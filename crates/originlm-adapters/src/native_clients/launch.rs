@@ -33,43 +33,19 @@ fn error(code: ErrorCode) -> DomainError {
         "A compatible native client, profile, or browser-blocking helper is unavailable",
     )
 }
+fn antigravity_not_yet() -> DomainError {
+    DomainError::new(ErrorCode::CapabilityUnsupported, ANTIGRAVITY_NOT_YET)
+}
+/// What a person is told wherever Antigravity would have been started.
+pub const ANTIGRAVITY_NOT_YET: &str = "Antigravity comes with the next OriginLM version.";
 fn file(path: &Path) -> bool {
     path.is_absolute() && path.metadata().is_ok_and(|m| m.is_file())
-}
-/// The Antigravity CLI executable (`agy`, `agy.exe` on Windows).
-pub fn is_antigravity_cli(path: &Path) -> bool {
-    name(path) == if cfg!(windows) { "agy.exe" } else { "agy" }
 }
 fn name(path: &Path) -> String {
     path.file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
-}
-fn cached_auth(profile: &Path) -> Option<String> {
-    let path = profile.join("settings.json");
-    if path.symlink_metadata().ok()?.file_type().is_symlink() {
-        return None;
-    }
-    let f = std::fs::File::open(path).ok()?;
-    if !f.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    f.take(65537).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 65536 {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value["auth"]["type"]
-        .as_str()
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        })
-        .map(str::to_owned)
 }
 fn browser_command_any(path: &Path) -> Result<OsString> {
     if !file(path) {
@@ -223,7 +199,6 @@ fn prepare_for(
         .tempdir()
         .map_err(|_| error(ErrorCode::ProviderUnavailable))?;
     let mut env = BTreeMap::<OsString, OsString>::new();
-    let mut auth_method = None;
     let (executable, args) = match profile.provider {
         NativeProvider::GeminiCli => {
             let (executable, mut args) = gemini_executable(&profile.executable)?;
@@ -247,118 +222,10 @@ fn prepare_for(
             }
             (executable, args)
         }
-        NativeProvider::Antigravity => {
-            if !file(&profile.executable) {
-                return Err(error(ErrorCode::RuntimeMissing));
-            }
-            let profile_name = name(&profile.profile_home);
-            let mut args = vec![];
-            if is_antigravity_cli(&profile.executable) {
-                // Antigravity CLI 1.5.0+ serves ACP itself (`agy acp`), with no
-                // harness sibling, as T3 Code runs it. It runs only in the
-                // private `antigravity-acp` app-data directory: with file
-                // storage forced, an ACP server pointed at the CLI's own
-                // directory rewrites (and on an expired login, removes) the
-                // CLI's saved sign-in. The CLI and IDE profiles are read for
-                // usage only.
-                if profile_name != "antigravity-acp" {
-                    return Err(error(ErrorCode::RuntimeMissing));
-                }
-                let gemini = profile
-                    .profile_home
-                    .parent()
-                    .ok_or_else(|| error(ErrorCode::IntegrationRestricted))?;
-                args.extend([
-                    "acp".into(),
-                    "--gemini-dir".into(),
-                    gemini.as_os_str().into(),
-                    "--app-data-dir".into(),
-                    profile_name.into(),
-                ]);
-            } else {
-                let expected = if cfg!(windows) {
-                    "agy_acp_server.exe"
-                } else {
-                    "agy_acp_server.par"
-                };
-                if name(&profile.executable) != expected {
-                    return Err(error(ErrorCode::RuntimeMissing));
-                }
-                let harness = profile
-                    .executable
-                    .parent()
-                    .ok_or_else(|| error(ErrorCode::RuntimeMissing))?
-                    .join(if cfg!(windows) {
-                        "localharness_external.exe"
-                    } else {
-                        "localharness_external"
-                    });
-                if !file(&harness) {
-                    return Err(error(ErrorCode::RuntimeMissing));
-                }
-                if profile_name != "antigravity-acp" {
-                    return Err(error(ErrorCode::IntegrationRestricted));
-                }
-                env.insert("ANTIGRAVITY_HARNESS_PATH".into(), harness.into_os_string());
-                if cfg!(target_os = "linux") {
-                    args.push("--uid=".into());
-                }
-            }
-            if auth {
-                env.insert(
-                    "BROWSER".into(),
-                    browser_command_any(
-                        browser.ok_or_else(|| error(ErrorCode::IntegrationRestricted))?,
-                    )?,
-                );
-            } else {
-                env.insert(
-                    "BROWSER".into(),
-                    browser_command(
-                        browser.ok_or_else(|| error(ErrorCode::IntegrationRestricted))?,
-                    )?,
-                );
-            }
-            env.insert(
-                "GEMINI_HOME".into(),
-                profile
-                    .profile_home
-                    .parent()
-                    .ok_or_else(|| error(ErrorCode::IntegrationRestricted))?
-                    .as_os_str()
-                    .into(),
-            );
-            env.insert("AGY_ACP_FORCE_FILE_STORAGE".into(), "1".into());
-            let temp = profile.profile_home.join("tmp");
-            let _ = std::fs::create_dir_all(&temp);
-            if cfg!(windows) {
-                env.insert("TEMP".into(), temp.clone().into_os_string());
-                env.insert("TMP".into(), temp.into_os_string());
-            } else {
-                env.insert("TMPDIR".into(), temp.into_os_string());
-            }
-            env.insert("PYTHONUNBUFFERED".into(), "1".into());
-            env.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
-            // Metadata probes must not start an interactive OAuth flow. Use
-            // only a host-declared method or one already recorded by the
-            // provider; otherwise the probe reports AUTH_REQUIRED and the host
-            // can start sign-in deliberately.
-            auth_method = if auth {
-                Some(
-                    profile
-                        .auth_method
-                        .clone()
-                        .or_else(|| cached_auth(&profile.profile_home))
-                        .unwrap_or_else(|| "oauth-personal".into()),
-                )
-            } else {
-                profile
-                    .auth_method
-                    .clone()
-                    .or_else(|| cached_auth(&profile.profile_home))
-            };
-            (profile.executable.clone(), args)
-        }
+        // agy keeps its Google sign-in in one machine-wide credential entry
+        // unless told otherwise, so it is not started until OriginLM signs in to
+        // an account of its own.
+        NativeProvider::Antigravity => return Err(antigravity_not_yet()),
         NativeProvider::Grok => {
             let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(PathBuf::from)
@@ -403,6 +270,6 @@ fn prepare_for(
             env,
         },
         scratch,
-        auth_method,
+        auth_method: None,
     })
 }

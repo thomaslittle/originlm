@@ -182,7 +182,7 @@ fn custom_home_override_is_respected_without_mutating_either_directory() {
     assert!(!tmp.path().join(".codex").exists());
 }
 #[test]
-fn gemini_and_antigravity_are_distinct_routes() {
+fn gemini_folders_never_become_an_antigravity_route() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(tmp.path().join(".gemini/antigravity")).unwrap();
     let s = scan(&environment(tmp.path(), HostPlatform::Linux));
@@ -193,7 +193,7 @@ fn gemini_and_antigravity_are_distinct_routes() {
         .map(|c| c.provider_id.as_str())
         .collect();
     assert!(ids.contains(&"gemini_cli"));
-    assert!(ids.contains(&"antigravity"));
+    assert!(!ids.contains(&"antigravity"));
 }
 #[test]
 fn windows_shims_are_detected_as_candidates_without_execution() {
@@ -605,128 +605,67 @@ fn opencode_desktop_gui_is_not_discovered_as_the_cli() {
             .all(|location| location.executable.as_deref() != Some(gui.as_path())),
         "desktop GUI must never be treated as the OpenCode CLI"
     );
-    assert!(
-        locations
-            .iter()
-            .any(|location| location.executable.as_deref() == Some(npm_cli.as_path()))
-    );
-    assert!(
-        locations
-            .iter()
-            .any(|location| location.executable.as_deref() == Some(bundled.as_path()))
-    );
+    // One entry, and the command-line install before the desktop app's copy.
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].executable.as_deref(), Some(npm_cli.as_path()));
 }
 
 #[test]
-fn antigravity_t3_managed_acp_runtime_is_discovered() {
+fn several_opencode_copies_are_one_entry_the_shells_first() {
     let tmp = tempfile::tempdir().unwrap();
-    let runtime = tmp
-        .path()
-        .join(".t3/tools/antigravity-acp/win32-x64/versions/hash");
-    fs::create_dir_all(&runtime).unwrap();
-    fs::write(runtime.join("agy_acp_server.exe"), b"ACP_SERVER").unwrap();
-    fs::write(runtime.join("localharness_external.exe"), b"HARNESS").unwrap();
-    fs::create_dir_all(tmp.path().join(".gemini/antigravity")).unwrap();
-    let profile = tmp.path().join(".gemini/antigravity-acp");
-    fs::create_dir_all(&profile).unwrap();
-    let env = environment(tmp.path(), HostPlatform::Windows);
+    let mut env = environment(tmp.path(), HostPlatform::Windows);
+    fs::create_dir_all(env.data_home.join("opencode")).unwrap();
+    let paths = [tmp.path().join("later"), tmp.path().join("first")];
+    for path in &paths {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("opencode.cmd"), b"DO_NOT_EXECUTE").unwrap();
+    }
+    env.search_path = vec![paths[1].clone(), paths[0].clone()];
     let result = scan(&env);
-    let antigravity: Vec<_> = result
-        .locations
-        .values()
-        .filter(|location| location.provider_id == "antigravity")
+    let connections: Vec<_> = result
+        .snapshot
+        .connections
+        .iter()
+        .filter(|c| c.provider_id == "opencode")
         .collect();
-    assert!(
-        antigravity.iter().any(|location| {
-            location
-                .executable
-                .as_deref()
-                .is_some_and(|path| path.ends_with("agy_acp_server.exe"))
-                && location.profile_home == profile
-        }),
-        "managed T3 Antigravity ACP runtime was not paired with its profile"
+    assert_eq!(connections.len(), 1);
+    assert!(!connections[0].display_name.contains("Installation"));
+    assert_eq!(
+        result.locations[&connections[0].id].executable,
+        Some(paths[1].join("opencode.cmd"))
     );
 }
 
+/// The folders Antigravity, its CLI, its IDE and T3 Code keep a sign-in in are
+/// never a connection.
 #[test]
-fn antigravity_native_usage_profiles_are_distinct_from_windows_acp_installations() {
+fn no_antigravity_sign_in_folder_becomes_a_connection() {
     let tmp = tempfile::tempdir().unwrap();
     let env = environment(tmp.path(), HostPlatform::Windows);
     let bin = env.local_app_data.join("agy/bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("agy.exe"), b"AGY_CLI").unwrap();
-    let cli = tmp.path().join(".gemini/antigravity-cli");
-    let classic = tmp.path().join(".gemini/antigravity");
-    let ide = tmp.path().join(".gemini/antigravity-ide");
-    fs::create_dir_all(&cli).unwrap();
-    fs::create_dir_all(&classic).unwrap();
-    fs::create_dir_all(&ide).unwrap();
-    let acp = tmp.path().join(".gemini/antigravity-acp");
-    fs::create_dir_all(&acp).unwrap();
-    fs::write(acp.join("agy_acp_server.exe"), b"ACP_SERVER").unwrap();
-    let result = scan(&env);
-    assert!(result.locations.values().any(|location| {
-        location.profile_home == acp && location.executable.as_deref() == Some(&bin.join("agy.exe"))
-    }));
-    for (profile, label) in [
-        (cli, "agy CLI"),
-        (classic, "Classic IDE · Default profile"),
-        (ide, "IDE · Default profile"),
+    for folder in [
+        "antigravity-cli",
+        "antigravity",
+        "antigravity-ide",
+        "antigravity-acp",
     ] {
-        let profiles: Vec<_> = result
-            .locations
-            .iter()
-            .filter(|(_, location)| {
-                location.provider_id == "antigravity" && location.profile_home == profile
-            })
-            .collect();
-        assert_eq!(profiles.len(), 1);
-        let (connection, location) = profiles[0];
-        assert!(location.executable.is_none());
-        assert!(result.snapshot.connections.iter().any(|row| {
-            &row.id == connection && row.display_name == format!("Antigravity · {label}")
-        }));
+        fs::create_dir_all(tmp.path().join(".gemini").join(folder)).unwrap();
     }
-}
-
-#[test]
-fn enabled_t3_google_profile_is_discovered_for_usage_without_a_runtime() {
-    // Keep fixture reads under a physical directory, even when TMPDIR is an alias.
-    let temp_base = std::env::temp_dir();
-    let temp_base = if cfg!(target_os = "macos") {
-        fs::canonicalize(temp_base).unwrap()
-    } else {
-        temp_base
-    };
-    let tmp = tempfile::Builder::new().tempdir_in(temp_base).unwrap();
     let state = tmp.path().join(".t3/userdata");
-    let profile = state.join(
-        "providers/antigravity/3bceb243777d23fc90ba5d37b473feaf015806ed543f3b0aeb3633ee3c6c51ef",
+    fs::create_dir_all(&state).unwrap();
+    fs::write(
+        state.join("settings.json"),
+        r#"{"providerInstances":{"antigravity_test_account":{"driver":"antigravity","enabled":true}}}"#,
+    )
+    .unwrap();
+    let result = scan(&env);
+    assert!(
+        !result
+            .snapshot
+            .connections
+            .iter()
+            .any(|connection| connection.provider_id == "antigravity")
     );
-    let profiles_root = state.join("providers/antigravity");
-    fs::create_dir_all(profile.join("antigravity-acp")).unwrap();
-    for key in [
-        "stale",
-        "442a946ddea0f173c6714ca21007733db89722b7d25065a21a06021ce5535c53",
-        "e99e4223dd7e05dcd70244ccdd2a33a61414c31e9ce75ba1d20a71a35795343c",
-    ] {
-        fs::create_dir_all(profiles_root.join(key).join("antigravity-acp")).unwrap();
-    }
-    fs::write(state.join("settings.json"), r#"{"providerInstances":{
-            "antigravity_test_account":{"driver":"antigravity","enabled":true},
-            "antigravity_disabled":{"driver":"antigravity","enabled":true,"config":{"enabled":false}},
-            "antigravity_api_key":{"driver":"antigravity","enabled":true,"config":{"authMethod":"gemini-api-key"}}
-        }}"#).unwrap();
-    let env = environment(tmp.path(), HostPlatform::Windows);
-    let result = Scanner::new(NativeFilesystem)
-        .scan(&env, &AtomicBool::new(false), |_| {})
-        .unwrap();
-    let profiles: Vec<_> = result
-        .locations
-        .values()
-        .filter(|location| location.provider_id == "antigravity")
-        .collect();
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].profile_home, profile);
-    assert!(profiles[0].executable.is_none());
 }
