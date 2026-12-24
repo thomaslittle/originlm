@@ -866,7 +866,9 @@ impl Desktop {
         let _ = self
             .broker
             .commands
-            .send(broker::Command::RefreshIntelligence);
+            .send(broker::Command::RefreshIntelligence(
+                self.broker.commands.clone(),
+            ));
         self.toast("Refreshing RankLLMs Intelligence Index scores");
         cx.notify();
     }

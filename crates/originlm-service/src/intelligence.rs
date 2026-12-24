@@ -262,7 +262,11 @@ impl IntelligenceCache {
         if !force && !self.sync_due() {
             return self.catalog();
         }
-        let _guard = self.sync.lock().await;
+        let Ok(_guard) = self.sync.try_lock() else {
+            // One request at a time: whoever comes meanwhile gets its result.
+            drop(self.sync.lock().await);
+            return self.catalog();
+        };
         if !force && !self.sync_due() {
             return self.catalog();
         }
@@ -491,7 +495,11 @@ async fn fetch_all_from(base: &str) -> Result<Fetched, FetchError> {
         .header("accept", "application/json")
         .send()
         .await
-        .map_err(|_| FetchError::new("RankLLMs is unreachable; cached scores remain visible."))?;
+        .map_err(|_| {
+            FetchError::new(
+                "RankLLMs did not answer. OriginLM asks every 15 minutes until it does.",
+            )
+        })?;
     let status = response.status();
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         let retry_after = response
@@ -502,13 +510,13 @@ async fn fetch_all_from(base: &str) -> Result<Fetched, FetchError> {
             .map(|seconds| Duration::from_secs(seconds.clamp(60, 86_400)))
             .unwrap_or(Duration::from_secs(6 * 60 * 60));
         return Err(FetchError {
-            message: "RankLLMs rate limit reached; cached scores remain visible.".into(),
+            message: "RankLLMs allows no more requests for now. OriginLM asks again later.".into(),
             retry_after: Some(retry_after),
         });
     }
     if !status.is_success() {
         return Err(FetchError::new(
-            "RankLLMs returned an error; cached scores remain visible.",
+            "RankLLMs returned an error. OriginLM asks again every 15 minutes.",
         ));
     }
     let body: RankPage = response
@@ -523,7 +531,7 @@ async fn fetch_all_from(base: &str) -> Result<Fetched, FetchError> {
     }
     if by_slug.is_empty() {
         return Err(FetchError::new(
-            "RankLLMs returned no ranked models; the previous cache was kept.",
+            "RankLLMs returned no ranked models. OriginLM asks again every 15 minutes.",
         ));
     }
     if by_slug.len() > MAX_MODELS {
@@ -737,6 +745,24 @@ mod tests {
 
         std::fs::write(directory.path().join(CONSENT_FILE), b"{\"fetchScores\":").unwrap();
         assert!(untouched(&load()), "an unreadable answer is a no");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_during_a_request_waits_for_that_one_and_sends_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = IntelligenceCache::load(directory.path().to_path_buf());
+        cache.set_fetch_scores(true);
+        let request = cache.sync.lock().await;
+        let mut second = Box::pin(cache.refresh(true));
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut second).await;
+        assert!(early.is_err(), "it did not wait");
+        // The no does not wait for the request.
+        assert!(!cache.set_fetch_scores(false).configured);
+        cache.set_fetch_scores(true);
+        drop(request);
+        second.await;
+        // Every attempt sets the next one first.
+        assert!(cache.state.lock().unwrap().next_attempt.is_none());
     }
 
     #[test]
