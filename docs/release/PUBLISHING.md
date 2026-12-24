@@ -5,6 +5,13 @@ workflow builds local-installable **unsigned** runtime artifacts. It has read-on
 repository permissions, uses no signing or registry secrets, and cannot publish. A
 tag or draft release does not publish packages.
 
+## Open before the next release
+
+No release, `0.1.0-alpha.32` included, until each line is done. Remove a line only with the run or commit that closes it.
+
+- [ ] The `homebrew` job of `Detection real install` is green on `main`, or on a branch that contains #129 (`e41a5f3`). #129 was merged without it: GitHub had no Mac for the job, so it has not run on that commit. Until it has, it does not count as passed.
+- [ ] The removal of leftover OpenCode 2 chats ships in the same version as #129. Neither is released without the other.
+
 ## Draft releases and tags
 
 Release Drafter maintains a draft GitHub release from merged pull requests. It
