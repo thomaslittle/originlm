@@ -367,15 +367,23 @@ impl Endpoint {
         let url = self.url(path)?;
         self.send_url(url, body, streaming).await
     }
-    async fn send_url(&self, url: Url, body: Option<Value>, streaming: bool) -> Result<Response> {
+    /// A stream has no limit on its whole length: the client's read timeout ends
+    /// a dead connection and the runtime ends a silent turn.
+    fn request(
+        &self,
+        url: Url,
+        body: Option<Value>,
+        streaming: bool,
+    ) -> Result<reqwest::RequestBuilder> {
         let mut request = if body.is_some() {
             self.client.post(url)
         } else {
             self.client.get(url)
         };
-        request = request
-            .headers(self.headers.clone())
-            .timeout(Duration::from_secs(if streaming { 600 } else { 20 }));
+        request = request.headers(self.headers.clone());
+        if !streaming {
+            request = request.timeout(Duration::from_secs(20));
+        }
         if let Some(body) = body {
             let bytes = serde_json::to_vec(&body).map_err(|_| invalid())?;
             if bytes.len() > BODY_LIMIT {
@@ -385,6 +393,10 @@ impl Endpoint {
                 .header("content-type", "application/json")
                 .body(bytes);
         }
+        Ok(request)
+    }
+    async fn send_url(&self, url: Url, body: Option<Value>, streaming: bool) -> Result<Response> {
+        let request = self.request(url, body, streaming)?;
         let response = request.send().await.map_err(network)?;
         let status = response.status();
         if status.is_redirection() {
@@ -610,5 +622,27 @@ impl LineStream {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_stream_has_no_limit_on_its_whole_length() {
+        let endpoint =
+            Endpoint::new("https://example.com/v1/", Authentication::None, false).unwrap();
+        let limit = |streaming| {
+            endpoint
+                .request(endpoint.url("chat").unwrap(), None, streaming)
+                .unwrap()
+                .build()
+                .unwrap()
+                .timeout()
+                .copied()
+        };
+        assert_eq!(limit(true), None);
+        assert_eq!(limit(false), Some(Duration::from_secs(20)));
     }
 }

@@ -80,6 +80,12 @@ impl TurnContext {
         }
         self.cell.emit(Some(self.turn.clone()), payload)
     }
+    /// The provider sent something for this turn that makes no event, such as a
+    /// tool's progress. Not for a server's own heartbeat, which says nothing
+    /// about the turn. `emit` already counts.
+    pub fn alive(&self) {
+        self.cell.alive();
+    }
     pub async fn cancelled(&mut self) {
         if !*self.cancel.borrow() {
             let _ = self.cancel.changed().await;

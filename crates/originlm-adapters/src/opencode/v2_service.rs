@@ -7,6 +7,10 @@
 //! service itself. Text execution reuses the same owner-only service through
 //! the v2 session/prompt/event API.
 
+use super::{
+    chat_notes::{self, Note},
+    tool_chat::{Origin, ToolChat},
+};
 use crate::{
     http::{Authentication, Endpoint},
     process::LaunchSpec,
@@ -28,6 +32,9 @@ const MAX_DESCRIPTOR: u64 = 8 * 1024;
 /// Starting the owner's own background service is bounded; a healthy service
 /// answers immediately and the CLI is idempotent.
 const SERVICE_START: Duration = Duration::from_secs(20);
+/// How often and how long a session's own server is asked whether it is ready.
+const READY_READS: usize = 60;
+const READY_PAUSE: Duration = Duration::from_millis(200);
 
 fn unavailable(reason: &str) -> DomainError {
     DomainError::new(ErrorCode::ProviderUnavailable, reason)
@@ -300,65 +307,65 @@ fn mcp_tool_action(server: &HostMcpServer, tool: &str) -> Result<String> {
     Ok(format!("{}_{}", mcp_alias(server)?, tool))
 }
 
+/// The tool rules of one session. OpenCode applies the last rule that matches,
+/// so everything is forbidden first and only the app's own listed tools are
+/// allowed after it: a tool that a later OpenCode adds stays forbidden without
+/// a change here. With the native-tools grant everything is allowed except the
+/// tools of apps, which an older helper may have left on the person's service.
 fn session_permissions(servers: &[HostMcpServer], allow_native_tools: bool) -> Result<Value> {
-    if allow_native_tools {
-        return Ok(serde_json::json!([
-            {"action": "*", "resource": "*", "effect": "allow"}
-        ]));
-    }
-    // Native OpenCode tools stay denied. MCP tools are allowed explicitly and
-    // carry their own host-side `allowed_tools` filter.
-    let mut permissions = Vec::new();
-    for action in [
-        "read",
-        "edit",
-        "glob",
-        "grep",
-        "shell",
-        "subagent",
-        "skill",
-        "question",
-        "webfetch",
-        "websearch",
-        "todowrite",
-        "external_directory",
-        "execute",
-        "opencode_list_mcp_resources",
-        "opencode_read_mcp_resource",
-        "experimental_image_generate",
-    ] {
-        permissions.push(serde_json::json!({
-            "action": action,
-            "resource": "*",
-            "effect": "deny"
-        }));
+    let rule = |action: &str, effect: &str| serde_json::json!({"action": action, "resource": "*", "effect": effect});
+    let mut permissions = if allow_native_tools {
+        vec![rule("*", "allow"), rule("originlm_*", "deny")]
+    } else {
+        vec![rule("*", "deny")]
+    };
+    if !servers.is_empty() {
+        // With these a chat makes others act: it can prompt another app's chat,
+        // or make a session that this app's list of tools does not bind.
+        permissions.push(rule("opencode_session_*", "deny"));
+        permissions.push(rule("automation_*", "deny"));
     }
     for server in servers {
         for tool in &server.allowed_tools {
-            permissions.push(serde_json::json!({
-                "action": mcp_tool_action(server, tool)?,
-                "resource": "*",
-                "effect": "allow"
-            }));
+            permissions.push(rule(&mcp_tool_action(server, tool)?, "allow"));
         }
     }
     Ok(Value::Array(permissions))
 }
 
-async fn attach_mcp(
+/// The tools of `servers`: the name OpenCode gives each, and the name reported
+/// to the app.
+fn app_tools(servers: &[HostMcpServer]) -> Result<BTreeMap<String, String>> {
+    let mut names = BTreeMap::new();
+    for server in servers {
+        for tool in &server.allowed_tools {
+            let reported = format!("mcp__{}__{tool}", server.name);
+            // `a` + `b_c` and `a_b` + `c` are one name to OpenCode.
+            if names
+                .insert(mcp_tool_action(server, tool)?, reported)
+                .is_some()
+            {
+                return Err(DomainError::new(
+                    ErrorCode::InvalidRequest,
+                    "Two host MCP tools have the same name in OpenCode",
+                ));
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Add the app's tool servers to a server that only this session uses, and
+/// wait until OpenCode has reached each of them.
+pub(super) async fn attach_mcp(
     endpoint: &Endpoint,
     directory: &str,
     servers: &[HostMcpServer],
-) -> Result<Vec<String>> {
-    let mut attached = Vec::new();
+) -> Result<()> {
+    let here = [("location[directory]", directory)];
+    let mut waiting = Vec::new();
     for server in servers {
-        let alias = match mcp_alias(server) {
-            Ok(alias) => alias,
-            Err(error) => {
-                detach_mcp(endpoint, directory, &attached).await;
-                return Err(error);
-            }
-        };
+        let alias = mcp_alias(server)?;
         let config = serde_json::json!({
             "config": {
                 "type": "remote",
@@ -368,33 +375,155 @@ async fn attach_mcp(
                 "codemode": false,
             }
         });
-        let path = format!("api/experimental/mcp/{alias}");
-        if let Err(error) = endpoint
-            .put(&path, &[("location[directory]", directory)], config)
-            .await
-        {
-            detach_mcp(endpoint, directory, &attached).await;
-            return Err(error);
-        }
-        attached.push(alias);
+        endpoint
+            .put(&format!("api/experimental/mcp/{alias}"), &here, config)
+            .await?;
+        waiting.push(alias);
     }
-    Ok(attached)
+    for _ in 0..READY_READS {
+        let listed = endpoint.json_query("api/mcp", &here, None).await?;
+        let status = |alias: &str| {
+            listed["data"]
+                .as_array()
+                .and_then(|all| all.iter().find(|entry| entry["name"] == alias))
+                .and_then(|entry| entry["status"]["status"].as_str())
+        };
+        waiting.retain(|alias| status(alias) != Some("connected"));
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        if waiting
+            .iter()
+            .any(|alias| !matches!(status(alias), None | Some("pending")))
+        {
+            break;
+        }
+        tokio::time::sleep(READY_PAUSE).await;
+    }
+    Err(unavailable("OpenCode could not reach this app's tools"))
 }
 
-async fn detach_mcp(endpoint: &Endpoint, directory: &str, attached: &[String]) {
-    for name in attached {
-        let path = format!("api/experimental/mcp/{name}");
-        let _ = endpoint
-            .delete(&path, &[("location[directory]", directory)])
-            .await;
+/// A server that has just started answers before it has loaded its models.
+pub(super) async fn wait_for_model(
+    endpoint: &Endpoint,
+    provider: &str,
+    model: &Model,
+) -> Result<()> {
+    for _ in 0..READY_READS {
+        let models = read_models(endpoint).await?;
+        if models["data"].as_array().is_some_and(|all| {
+            all.iter().any(|entry| {
+                entry["providerID"] == provider && entry["id"] == model.native_id.as_str()
+            })
+        }) {
+            return Ok(());
+        }
+        tokio::time::sleep(READY_PAUSE).await;
+    }
+    Err(unavailable(
+        "OpenCode does not offer the selected model in this chat",
+    ))
+}
+
+/// Configuration for a server of our own, on top of the person's: do not start
+/// the tool servers they set up, which this chat may not use. A rule for
+/// `mcp.use` in the person's own configuration comes after this one and wins.
+const ONLY_APP_TOOL_SERVERS: &str = r#"{"policies":[{"action":"mcp.use","resource":"*","effect":"deny"},{"action":"mcp.use","resource":"originlm_*","effect":"allow"}]}"#;
+
+/// How long the server of a chat stays without a message.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// How the chats with an app's tools are kept.
+#[doc(hidden)]
+pub struct ToolChats {
+    pub idle: Duration,
+    /// Where OriginLM notes the chats it makes; `None` notes nothing.
+    pub notes: Option<PathBuf>,
+}
+impl Default for ToolChats {
+    fn default() -> Self {
+        Self {
+            idle: IDLE,
+            notes: None,
+        }
+    }
+}
+
+/// OpenCode 2 offers a tool server to every session in the same folder of one
+/// server process, those of other apps and of the person included. So a session
+/// with an app's tools gets a server of its own. It uses the person's OpenCode
+/// folders, because only there does OpenCode find their sign-in, and the
+/// chat is therefore in their list, named after the app.
+#[allow(clippy::too_many_arguments)]
+async fn open_on_own_server(
+    executable: &Path,
+    scope: Option<&ProfileScope>,
+    model: Model,
+    provider: String,
+    directory: String,
+    servers: &[HostMcpServer],
+    allow_native_tools: bool,
+    chats: ToolChats,
+) -> Result<Box<dyn Agent>> {
+    let permissions = session_permissions(servers, allow_native_tools)?;
+    let app_tools = app_tools(servers)?;
+    let names: Vec<&str> = servers.iter().map(|server| server.name.as_str()).collect();
+    let title = format!("{}: OriginLM chat", names.join(", "));
+    let mut environment = service_environment(scope);
+    if !allow_native_tools {
+        environment.insert(
+            "OPENCODE_CONFIG_CONTENT".into(),
+            ONLY_APP_TOOL_SERVERS.into(),
+        );
+    }
+    let origin = Origin {
+        executable: executable.into(),
+        environment,
+        directory: directory.clone(),
+        provider: provider.clone(),
+        model: model.clone(),
+        servers: servers.to_vec(),
+    };
+    let mut server = origin.start().await?;
+    let opened = super::client_v2::open_with_tools(
+        server.endpoint.clone(),
+        model,
+        provider,
+        permissions,
+        directory,
+        &title,
+        app_tools,
+    )
+    .await;
+    match opened {
+        // With OpenCode's own tools an agent or a program may still be at work
+        // there after the answer, so that server stays.
+        Ok(client) => {
+            let note = chats.notes.as_deref().and_then(|directory| {
+                let place = chat_notes::place(&origin.environment);
+                Note::create(directory, place, client.session()?)
+            });
+            if let Some(directory) = chats.notes {
+                let place = chat_notes::place(&origin.environment);
+                let endpoint = server.endpoint.clone();
+                tokio::spawn(async move {
+                    chat_notes::remove_left(&directory, &place, &endpoint).await;
+                });
+            }
+            let idle = (!allow_native_tools).then_some(chats.idle);
+            Ok(Box::new(ToolChat::new(origin, client, server, idle, note)))
+        }
+        Err(error) => {
+            server.shutdown().await;
+            Err(error)
+        }
     }
 }
 
 /// Open a session on the installed OpenCode 2 service. Starts the owner's own
 /// background service only when its descriptor is missing or stale; the service
-/// supplies its own credentials. Host MCP servers are registered on that
-/// service for this workspace and removed when the session closes.
-#[allow(clippy::too_many_arguments)]
+/// supplies its own credentials. Nothing is ever added to that service: a
+/// session with app tools gets a server of its own.
 pub async fn open_session(
     executable: &Path,
     scope: Option<&ProfileScope>,
@@ -404,11 +533,51 @@ pub async fn open_session(
     host_mcp_servers: &[HostMcpServer],
     allow_native_tools: bool,
 ) -> Result<Box<dyn Agent>> {
+    open_session_with(
+        executable,
+        scope,
+        model,
+        provider,
+        workspace,
+        host_mcp_servers,
+        allow_native_tools,
+        ToolChats::default(),
+    )
+    .await
+}
+
+/// [`open_session`], with a say in how a chat with app tools is kept.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub async fn open_session_with(
+    executable: &Path,
+    scope: Option<&ProfileScope>,
+    model: Model,
+    provider: String,
+    workspace: PathBuf,
+    host_mcp_servers: &[HostMcpServer],
+    allow_native_tools: bool,
+    chats: ToolChats,
+) -> Result<Box<dyn Agent>> {
     let directory = workspace
         .to_str()
         .filter(|_| workspace.is_absolute())
         .ok_or_else(|| denied("OpenCode workspace is invalid"))?
         .to_owned();
+    if !host_mcp_servers.is_empty() {
+        return open_on_own_server(
+            executable,
+            scope,
+            model,
+            provider,
+            directory,
+            host_mcp_servers,
+            allow_native_tools,
+            chats,
+        )
+        .await;
+    }
+    let permissions = session_permissions(&[], allow_native_tools)?;
     let (url, password) = match service(scope) {
         Ok(value) => value,
         Err(_) => {
@@ -421,30 +590,7 @@ pub async fn open_session(
         Authentication::Basic("opencode".into(), password),
         true,
     )?;
-    let attached = attach_mcp(&endpoint, &directory, host_mcp_servers).await?;
-    let permissions = match session_permissions(host_mcp_servers, allow_native_tools) {
-        Ok(permissions) => permissions,
-        Err(error) => {
-            detach_mcp(&endpoint, &directory, &attached).await;
-            return Err(error);
-        }
-    };
-    match super::client_v2::open(
-        endpoint.clone(),
-        model,
-        provider,
-        permissions,
-        attached.clone(),
-        directory.clone(),
-    )
-    .await
-    {
-        Ok(agent) => Ok(agent),
-        Err(error) => {
-            detach_mcp(&endpoint, &directory, &attached).await;
-            Err(error)
-        }
-    }
+    super::client_v2::open(endpoint, model, provider, permissions, directory).await
 }
 
 /// Probe the installed OpenCode 2 service, starting the owner's own background
@@ -488,6 +634,16 @@ pub async fn probe_with_install(
     }
 }
 
+const MODEL_LOAD_READS: usize = 10;
+const MODEL_LOAD_PAUSE: Duration = Duration::from_millis(500);
+
+async fn read_models(endpoint: &Endpoint) -> Result<Value> {
+    endpoint
+        .json_query_limited("api/model", &[], None, 16 * 1024 * 1024)
+        .await
+        .map_err(|_| unavailable("OpenCode 2 model inventory is unavailable"))
+}
+
 async fn probe_endpoint(
     url: &str,
     password: &str,
@@ -500,10 +656,19 @@ async fn probe_endpoint(
         Authentication::Basic("opencode".into(), password.to_string()),
         true,
     )?;
-    let models = endpoint
-        .json_query_limited("api/model", &[], None, 16 * 1024 * 1024)
-        .await
-        .map_err(|_| unavailable("OpenCode 2 model inventory is unavailable"))?;
+    let mut models = read_models(&endpoint).await?;
+    // A service that has just started answers before it has loaded its
+    // catalogs, so an empty list is asked again for a few seconds.
+    for _ in 0..MODEL_LOAD_READS {
+        if models["data"]
+            .as_array()
+            .is_none_or(|list| !list.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(MODEL_LOAD_PAUSE).await;
+        models = read_models(&endpoint).await?;
+    }
     let providers = endpoint
         .json_query_limited("api/provider", &[], None, 4 * 1024 * 1024)
         .await
@@ -557,6 +722,13 @@ async fn probe_endpoint(
             None => Observation::unknown("OPENCODE_NO_CONNECTION"),
         },
     };
+    if models["data"].as_array().is_some_and(Vec::is_empty)
+        && metadata.auth.value() == Some(&AuthState::Authenticated)
+    {
+        return Err(unavailable(
+            "OpenCode has not loaded its models yet; ask again in a moment",
+        ));
+    }
     if let Some(limits) = limits.as_ref() {
         let go_route = metadata
             .additional_routes
@@ -581,7 +753,8 @@ async fn probe_endpoint(
 #[cfg(test)]
 mod tests {
     use super::{
-        default_state_path, quota_windows, read_service, session_permissions, valid_mcp_component,
+        app_tools, default_state_path, quota_windows, read_service, session_permissions,
+        valid_mcp_component,
     };
     use originlm_contracts::HostMcpServer;
     use std::ffi::OsString;
@@ -718,37 +891,76 @@ mod tests {
         }
     }
 
-    #[test]
-    fn host_mcp_permissions_allow_only_declared_server_tools() {
-        let permissions = session_permissions(&[host_mcp()], false).unwrap();
-        let actions: Vec<&str> = permissions
+    /// OpenCode's own rule: the last rule that matches decides.
+    fn allowed(permissions: &serde_json::Value, tool: &str) -> bool {
+        permissions
             .as_array()
             .unwrap()
             .iter()
-            .map(|rule| rule["action"].as_str().unwrap())
-            .collect();
-        assert!(actions.contains(&"originlm_twinhaus_home_apply"));
-        assert!(actions.contains(&"originlm_twinhaus_home_read"));
-        assert!(actions.contains(&"read")); // native read is explicitly denied
-        assert!(!actions.contains(&"*"));
-        let read = permissions
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|rule| rule["action"] == "read")
-            .unwrap();
-        assert_eq!(read["effect"], "deny");
+            .rfind(|rule| {
+                assert_eq!(rule["resource"], "*");
+                let action = rule["action"].as_str().unwrap();
+                action
+                    .strip_suffix('*')
+                    .map_or(action == tool, |start| tool.starts_with(start))
+            })
+            .is_some_and(|rule| rule["effect"] == "allow")
     }
 
     #[test]
-    fn native_policy_allows_native_and_mcp_tools() {
-        let permissions = session_permissions(&[host_mcp()], true).unwrap();
-        assert_eq!(
-            permissions,
-            serde_json::json!([
-                {"action":"*","resource":"*","effect":"allow"}
-            ])
-        );
+    fn a_tool_nobody_knows_yet_is_forbidden() {
+        let text_only = session_permissions(&[], false).unwrap();
+        let with_app = session_permissions(&[host_mcp()], false).unwrap();
+        for tool in [
+            "a_tool_invented_by_a_later_opencode",
+            // Offered by OpenCode 2.6.4 while tools were forbidden by name.
+            "opencode_session_create",
+            "automation_create",
+            "generate_image",
+            "read",
+            "shell",
+            // Another app's tool, and one this app did not list.
+            "originlm_other_home_read",
+            "originlm_twinhaus_home_delete",
+        ] {
+            assert!(!allowed(&text_only, tool), "text only: {tool}");
+            assert!(!allowed(&with_app, tool), "with app tools: {tool}");
+        }
+        assert!(!allowed(&text_only, "originlm_twinhaus_home_read"));
+        assert!(allowed(&with_app, "originlm_twinhaus_home_read"));
+        assert!(allowed(&with_app, "originlm_twinhaus_home_apply"));
+    }
+
+    #[test]
+    fn native_tools_do_not_include_the_tools_of_apps() {
+        let native = session_permissions(&[], true).unwrap();
+        assert!(allowed(&native, "shell"));
+        assert!(!allowed(&native, "originlm_twinhaus_home_read"));
+    }
+
+    #[test]
+    fn a_chat_with_app_tools_cannot_act_through_another_session() {
+        let own = session_permissions(&[host_mcp()], true).unwrap();
+        for tool in [
+            "opencode_session_prompt",
+            "opencode_session_create",
+            "automation_create",
+        ] {
+            assert!(!allowed(&own, tool), "{tool}");
+        }
+        assert!(allowed(&own, "shell"));
+    }
+
+    #[test]
+    fn two_tools_that_opencode_would_mix_up_are_refused() {
+        let server = |name: &str, tool: &str| HostMcpServer {
+            name: name.into(),
+            allowed_tools: vec![tool.into()],
+            ..host_mcp()
+        };
+        let names = app_tools(&[server("one", "look"), server("two", "look")]).unwrap();
+        assert_eq!(names["originlm_one_look"], "mcp__one__look");
+        assert!(app_tools(&[server("a", "b_c"), server("a_b", "c")]).is_err());
     }
 
     #[test]

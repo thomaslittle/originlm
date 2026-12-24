@@ -34,6 +34,10 @@ for line in sys.stdin:
   reply(id,{"thread":{"id":"other-thread" if mode=='resume_other' else "native-thread"},"model":"test-native","sandbox":{"type":"readOnly"},"approvalPolicy":"never","cwd":os.getcwd()})
  elif method=='thread/start':
   assert not mode.startswith('resume') and not (mode=='managed' and os.environ.get('ACCESS_TOKEN')=='token-new'), 'resume must not start a new thread'
+  if mode=='review_native':
+   assert p['sandbox']=='danger-full-access' and p['approvalPolicy']=='untrusted', p
+   reply(id,{"thread":{"id":"native-thread"},"model":"test-native","sandbox":{"type":"dangerFullAccess"},"approvalPolicy":"untrusted","cwd":os.getcwd()});continue
+  if mode=='approval':assert p['approvalPolicy']=='untrusted', p
   assert p['ephemeral'] is (mode not in ('persist','managed')) and p['sandbox']=='read-only' and p['serviceTier']=='default'
   assert p['config']['features.shell_tool'] is False and p['config']['features.unified_exec'] is False
   if mode.startswith('host'):
@@ -46,13 +50,14 @@ for line in sys.stdin:
   reply(id,{"thread":{"id":"native-thread"},"model":"test-native","sandbox":{"type":"dangerFullAccess" if mode=='unsafe' else 'readOnly'},"approvalPolicy":"onRequest","cwd":os.getcwd()})
  elif method=='turn/start':
   assert p['model']=='test-native' and p['effort']=='future'
-  assert p['sandboxPolicy']=={'type':'readOnly'}
+  assert p['sandboxPolicy']=={'type':'dangerFullAccess' if mode=='review_native' else 'readOnly'}
+  if mode in ('approval','review_native'):assert p['approvalPolicy']=='untrusted', p
   if mode=='image':assert p['input']==[{'type':'text','text':'describe'},{'type':'image','url':'data:image/png;base64,AQID'},{'type':'image','url':'data:image/png;base64,AQID'}], p['input']
   else:assert p['input']==[{'type':'text','text':p['input'][0]['text']}], p['input']
   turn='turn-'+str(id)
   if mode=='early':emit('item/agentMessage/delta',{"threadId":"native-thread","turnId":turn,"delta":"early "})
   reply(id,{"turn":{"id":turn,"status":"inProgress"}})
-  if mode=='approval':send({"id":900,"method":"item/commandExecution/requestApproval","params":{"threadId":"native-thread","turnId":turn,"command":"echo fixture","cwd":os.getcwd()}})
+  if mode in ('approval','review_native'):send({"id":900,"method":"item/commandExecution/requestApproval","params":{"threadId":"native-thread","turnId":turn,"command":"echo fixture","cwd":os.getcwd(),"proposedExecpolicyAmendment":["echo","fixture"]}})
   elif mode=='hang':pass
   elif mode.startswith('host_kind_'):
    # One item of the named kind; `host_kind_` alone has no kind at all.
@@ -109,6 +114,6 @@ for line in sys.stdin:
    emit('turn/completed',{"threadId":"native-thread","turn":{"id":turn,"status":"completed"}})
  elif method=='turn/interrupt':reply(id,{});emit('turn/completed',{"threadId":"native-thread","turn":{"id":turn,"status":"interrupted"}})
  elif id==900:
-  assert r['result']['decision']=='decline'
+  assert r['result']['decision']==('accept' if mode=='review_native' else 'decline')
   emit('turn/completed',{"threadId":"native-thread","turn":{"id":turn,"status":"completed"}})
  else:send({"id":id,"error":{"code":-32601,"message":"Unsupported fixture operation"}})

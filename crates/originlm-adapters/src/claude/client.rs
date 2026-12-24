@@ -160,15 +160,35 @@ async fn keychain_presence() -> bool {
         false
     }
 }
+/// How long a probe whose caller wants the models waits for the plan usage.
+const USAGE_GRACE: Duration = Duration::from_secs(2);
+/// How long a probe whose caller wants the usage waits for it: a busy machine
+/// takes 20 seconds and more to answer `get_usage`.
+const USAGE_WAIT: Duration = Duration::from_secs(45);
+
+/// The account and its models. Plan usage is included only if Claude Code has
+/// it at hand: a model list never waits for a usage number.
 pub async fn probe_spec(
     spec: LaunchSpec,
     connection: &str,
     route: &str,
 ) -> Result<ConnectionMetadata> {
-    let profile_home = spec
-        .env
-        .get(std::ffi::OsStr::new("CLAUDE_CONFIG_DIR"))
-        .map(std::path::PathBuf::from);
+    probe_within(spec, connection, route, USAGE_GRACE).await
+}
+/// [`probe_spec`] for a caller that reads the plan usage and can wait for it.
+pub async fn probe_spec_with_usage(
+    spec: LaunchSpec,
+    connection: &str,
+    route: &str,
+) -> Result<ConnectionMetadata> {
+    probe_within(spec, connection, route, USAGE_WAIT).await
+}
+async fn probe_within(
+    spec: LaunchSpec,
+    connection: &str,
+    route: &str,
+    usage_wait: Duration,
+) -> Result<ConnectionMetadata> {
     let mut peer = Peer::spawn(spec).await?;
     // A cold Claude Code process takes 5 to 20 seconds to answer the first
     // control request, and `get_usage` then waits on the network behind it.
@@ -176,35 +196,21 @@ pub async fn probe_spec(
     // than turning it into an empty meter.
     let outcome = tokio::time::timeout(Duration::from_secs(75), async {
         let init = initialize(&mut peer).await?;
-        let direct = match &profile_home {
-            Some(home) => crate::plan_usage::claude_oauth_usage(home).await,
-            None => None,
-        };
-        let from_login = direct.is_some();
-        let (usage, usage_error) = match direct {
-            Some(rates) => (
-                Some(json!({"rate_limits_available":true,"rate_limits":rates})),
-                None,
-            ),
-            None => match tokio::time::timeout(
-                Duration::from_secs(45),
-                control(&mut peer, json!({"subtype":"get_usage"})),
-            )
-            .await
-            {
-                Ok(Ok(value)) => (Some(value), None),
-                Ok(Err(error)) => (None, Some(format!("{:?}", error.code))),
-                Err(_) => (None, Some("Timeout".to_string())),
-            },
+        // The plan numbers come from Claude Code itself. OriginLM does not
+        // read its saved login.
+        let (usage, usage_error) = match tokio::time::timeout(
+            usage_wait,
+            control(&mut peer, json!({"subtype":"get_usage"})),
+        )
+        .await
+        {
+            Ok(Ok(value)) => (Some(value), None),
+            Ok(Err(error)) => (None, Some(format!("{:?}", error.code))),
+            Err(_) => (None, Some("Timeout".to_string())),
         };
         let mut report = parse_metadata(connection, route, &init, usage.as_ref())?;
         if let Some(code) = usage_error {
             report.diagnostics.push(format!("USAGE_READ_FAILED_{code}"));
-        }
-        if from_login {
-            report
-                .diagnostics
-                .push("CLAUDE_USAGE_FROM_OAUTH_ENDPOINT".into());
         }
         if !report
             .diagnostics
@@ -428,6 +434,9 @@ impl ClaudeAgent {
                 } else if !id.is_empty() {
                     self.session = Some(id.into());
                 }
+            }
+            if response["type"] != "rate_limit_event" {
+                cx.alive();
             }
             match response["type"].as_str() {
                 Some("control_request") => {

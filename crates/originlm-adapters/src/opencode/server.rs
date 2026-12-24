@@ -16,6 +16,7 @@ use originlm_runtime::{Agent, BoxFuture, TurnContext};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     hash::{BuildHasher, Hasher},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -44,7 +45,8 @@ pub fn resolve_executable(candidate: &Path) -> Result<PathBuf> {
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if name == "opencode.exe" {
+    // The desktop app carries the same command line as `opencode-cli`.
+    if name == "opencode.exe" || name == "opencode-cli.exe" {
         return Ok(candidate.to_owned());
     }
     let wrapper =
@@ -63,7 +65,7 @@ pub fn resolve_executable(candidate: &Path) -> Result<PathBuf> {
         }
         return Err(missing());
     }
-    if !cfg!(windows) && name == "opencode" {
+    if !cfg!(windows) && (name == "opencode" || name == "opencode-cli") {
         return Ok(candidate.to_owned());
     }
     Err(missing())
@@ -136,40 +138,112 @@ pub async fn start_scoped(
     )
     .await?;
     super::version::require_legacy(&version)?;
-    let port = free_port()?;
+    run(executable, cwd, environment, Generation::One).await
+}
+
+/// Start an OpenCode 2 server for one session. It is not the person's
+/// background service: it writes no service descriptor, so nothing else finds
+/// it, and it ends when this process does.
+pub(super) async fn start_for_session(
+    executable: &Path,
+    cwd: &Path,
+    environment: BTreeMap<OsString, OsString>,
+) -> Result<ManagedServer> {
+    run(executable.into(), cwd, environment, Generation::Two).await
+}
+
+fn ended() -> DomainError {
+    DomainError::new(
+        ErrorCode::ProviderUnavailable,
+        "OpenCode server exited during startup",
+    )
+}
+fn not_ready() -> DomainError {
+    DomainError::new(ErrorCode::Timeout, "OpenCode server did not become ready")
+}
+/// `{"url":"http://127.0.0.1:PORT"}`, printed once the port is OpenCode's.
+fn announced_port(line: &str) -> Option<u16> {
+    let said: Value = serde_json::from_str(line).ok()?;
+    let port = said["url"].as_str()?.strip_prefix("http://127.0.0.1:")?;
+    port.trim_end_matches('/').parse().ok().filter(|p| *p != 0)
+}
+
+#[derive(Clone, Copy)]
+enum Generation {
+    One,
+    Two,
+}
+
+async fn run(
+    executable: PathBuf,
+    cwd: &Path,
+    mut environment: BTreeMap<OsString, OsString>,
+    generation: Generation,
+) -> Result<ManagedServer> {
+    // OpenCode 2 chooses a port itself and says which on its output. An app's
+    // secret goes to that server, and a port chosen here could be taken by
+    // another program before OpenCode has it.
+    let port = match generation {
+        Generation::One => free_port()?,
+        Generation::Two => 0,
+    };
     let secret = password();
-    let mut environment = environment;
+    // Never an argument: other programs can read those.
     environment.insert("OPENCODE_SERVER_PASSWORD".into(), secret.clone().into());
-    let mut child = ManagedChild::spawn(LaunchSpec {
+    let (flag, catalog) = match generation {
+        Generation::One => ("--pure", "provider"),
+        // With `--stdio` the server ends when its input closes.
+        Generation::Two => ("--stdio", "api/provider"),
+    };
+    let spec = LaunchSpec {
         executable,
         args: vec![
             "serve".into(),
-            "--pure".into(),
+            flag.into(),
             "--hostname=127.0.0.1".into(),
             format!("--port={port}").into(),
         ],
         cwd: cwd.into(),
         env: environment,
-    })?;
+    };
+    let mut child = match generation {
+        Generation::One => ManagedChild::spawn(spec)?,
+        Generation::Two => ManagedChild::spawn_tied(spec)?,
+    };
+    let deadline = Instant::now() + STARTUP;
+    let port = match generation {
+        Generation::One => port,
+        Generation::Two => {
+            let printed = child.printed(announced_port);
+            let said = tokio::time::timeout(STARTUP, printed).await;
+            match said {
+                Ok(Some(port)) => port,
+                other => {
+                    child.shutdown().await;
+                    return Err(if other.is_ok() { ended() } else { not_ready() });
+                }
+            }
+        }
+    };
     let endpoint = Endpoint::new(
         &format!("http://127.0.0.1:{port}/"),
         Authentication::Basic("opencode".into(), secret),
         true,
     )?;
-    let deadline = Instant::now() + STARTUP;
     loop {
         if child.exited() {
-            return Err(DomainError::new(
-                ErrorCode::ProviderUnavailable,
-                "OpenCode server exited during startup",
-            ));
+            return Err(ended());
         }
         if let Ok(Ok(providers)) = tokio::time::timeout(
             Duration::from_secs(5),
-            endpoint.json_query_limited("provider", &[], None, 16 * 1024 * 1024),
+            endpoint.json_query_limited(catalog, &[], None, 16 * 1024 * 1024),
         )
         .await
         {
+            // The answer counts only while the child that has the port lives.
+            if child.exited() {
+                return Err(ended());
+            }
             return Ok(ManagedServer {
                 child,
                 endpoint,
@@ -178,12 +252,38 @@ pub async fn start_scoped(
         }
         if Instant::now() >= deadline {
             child.shutdown().await;
-            return Err(DomainError::new(
-                ErrorCode::Timeout,
-                "OpenCode server did not become ready",
-            ));
+            return Err(not_ready());
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+impl ManagedServer {
+    pub(super) fn exited(&mut self) -> bool {
+        self.child.exited()
+    }
+    /// Waits until the server has ended by itself.
+    pub(super) async fn end(&mut self) {
+        while !self.child.exited() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    pub(super) async fn shutdown(&mut self) {
+        self.child.shutdown().await;
+    }
+    /// The outcome of opening a session here: the server ends with the
+    /// session, or at once when there is none.
+    pub(super) async fn own(mut self, opened: Result<Box<dyn Agent>>) -> Result<Box<dyn Agent>> {
+        match opened {
+            Ok(inner) => Ok(Box::new(ServerAgent {
+                inner,
+                child: self.child,
+            })),
+            Err(error) => {
+                self.child.shutdown().await;
+                Err(error)
+            }
+        }
     }
 }
 
@@ -269,8 +369,8 @@ pub async fn open_session(
     persistent: bool,
     resume: Option<String>,
 ) -> Result<Box<dyn Agent>> {
-    let mut server = start(located_executable, &workspace).await?;
-    match super::client::open_session(
+    let server = start(located_executable, &workspace).await?;
+    let opened = super::client::open_session(
         server.endpoint.clone(),
         model,
         provider,
@@ -278,17 +378,8 @@ pub async fn open_session(
         persistent,
         resume,
     )
-    .await
-    {
-        Ok(inner) => Ok(Box::new(ServerAgent {
-            inner,
-            child: server.child,
-        })),
-        Err(error) => {
-            server.child.shutdown().await;
-            Err(error)
-        }
-    }
+    .await;
+    server.own(opened).await
 }
 
 struct ServerAgent {
@@ -323,5 +414,23 @@ impl Agent for ServerAgent {
             self.child.shutdown().await;
             Ok(id)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_server_on_this_computer_is_believed() {
+        let port = super::announced_port;
+        assert_eq!(port("{\"url\":\"http://127.0.0.1:50372\"}\n"), Some(50372));
+        for other in [
+            "",
+            "ready",
+            "{\"url\":\"http://127.0.0.1:0\"}",
+            "{\"url\":\"http://10.0.0.2:50372\"}",
+            "{\"url\":\"http://127.0.0.1:50372@example.com\"}",
+        ] {
+            assert_eq!(port(other), None, "{other}");
+        }
     }
 }

@@ -48,7 +48,14 @@ fn peer(script: &str, mode: &str) -> LaunchSpec {
     }
 }
 async fn run_turn(agent: Box<dyn Agent>, model: &Model, options: Value) -> (SessionState, String) {
-    let runtime = Runtime::new();
+    run_turn_on(Runtime::new(), agent, model, options).await
+}
+async fn run_turn_on(
+    runtime: Runtime,
+    agent: Box<dyn Agent>,
+    model: &Model,
+    options: Value,
+) -> (SessionState, String) {
     let session = runtime
         .insert(
             "owner",
@@ -67,7 +74,7 @@ async fn run_turn(agent: Box<dyn Agent>, model: &Model, options: Value) -> (Sess
         .start("owner", &session.id, "call echo_color".into(), "1".into())
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while matches!(
             runtime.get("owner", &session.id).unwrap().state,
             SessionState::Running | SessionState::AwaitingApproval
@@ -166,6 +173,36 @@ fn claude_launch_writes_a_private_config_and_keeps_tools_disabled() {
     assert!(!path.exists() && !dir.exists());
 }
 #[test]
+fn claude_asks_in_its_default_mode_only_when_the_app_reviews() {
+    let (dir, located) = fake_claude();
+    for servers in [vec![], servers()] {
+        let modes = |native: bool, review: bool| -> Vec<String> {
+            let launch = claude::launch::launch_with_host_mcp_policy(
+                &located,
+                dir.path().into(),
+                &servers,
+                native,
+                review,
+            )
+            .unwrap();
+            let args: Vec<String> = launch
+                .spec
+                .args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            args.windows(2)
+                .filter(|pair| pair[0] == "--permission-mode")
+                .map(|pair| pair[1].clone())
+                .collect()
+        };
+        assert_eq!(modes(true, true), ["default"]);
+        // The person's own mode stays when no review was asked for.
+        assert!(modes(true, false).is_empty());
+        assert_eq!(modes(false, false), ["dontAsk"]);
+    }
+}
+#[test]
 fn claude_launch_without_host_servers_is_unchanged() {
     let (_home, located) = fake_claude();
     let plain = claude::launch::launch(&located, std::env::temp_dir()).unwrap();
@@ -197,6 +234,9 @@ async fn claude_session_deletes_the_config_on_close() {
     assert!(!dir.exists());
 }
 async fn claude_turn(mode: &str) -> (SessionState, String) {
+    claude_turn_on(Runtime::new(), mode).await
+}
+async fn claude_turn_on(runtime: Runtime, mode: &str) -> (SessionState, String) {
     let report = claude_client::probe_spec(peer("claude_peer.py", "normal"), "c", "r")
         .await
         .unwrap();
@@ -211,7 +251,13 @@ async fn claude_turn(mode: &str) -> (SessionState, String) {
         "c".into(),
         "r".into(),
     );
-    run_turn(agent, &model, json!({"reasoningEffort":"future-effort"})).await
+    run_turn_on(
+        runtime,
+        agent,
+        &model,
+        json!({"reasoningEffort":"future-effort"}),
+    )
+    .await
 }
 #[tokio::test]
 async fn claude_host_tool_is_allowed_and_reported_neutrally() {
@@ -238,6 +284,12 @@ async fn claude_host_tool_that_reports_progress_does_not_end_the_turn() {
             ("mcp__design__echo_color".into(), "completed".into())
         ]
     );
+}
+#[tokio::test]
+async fn claude_tool_progress_keeps_a_turn_going_past_the_silence_limit() {
+    let runtime = Runtime::new().with_silence_limit(Duration::from_secs(5));
+    let (state, events) = claude_turn_on(runtime, "long_host_tool").await;
+    assert_eq!(state, SessionState::Completed, "{events}");
 }
 #[tokio::test]
 async fn claude_host_server_that_fails_to_connect_fails_the_session() {

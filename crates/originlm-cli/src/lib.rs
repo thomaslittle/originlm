@@ -37,7 +37,7 @@ Usage:
       usage where a usage source exists: percent used and left per window, reset
       times, plan, and whether each reading is live or cached and how old it is.
       Every provider with a usage source is read by default (Claude Code, Codex,
-      Cursor, OpenCode, Muse, Grok, Antigravity, Gemini CLI, GitHub Copilot, Pi);
+      Cursor, OpenCode, Muse, Grok, Gemini CLI, GitHub Copilot, Pi);
       --no-usage PROVIDER leaves one out, --allow-metadata replaces the list.
       Detected providers without a reading are listed with the reason. Never zero
       for unknown. Installed from npm, `olm` is the same command (`olm usage`).
@@ -57,14 +57,16 @@ Usage:
       [--allow-writes] [--allow-native-policy] [--review-native-requests] [--allow-paid-options]
       [--warm-metadata] [--no-metadata-cache]
   Reusable provider grants: --allow-metadata PROVIDER --allow-execution PROVIDER
-  --allow-usage cursor additionally reads Cursor's own dashboard allowances with the
-  session token stored by Cursor; the token is never logged, serialized or exported.
+  --allow-native-policy lets an app ask for a session with the client's own tools, such as
+  shell, files and web. For OpenCode that is everything OpenCode has.
+  --allow-usage cursor is accepted and reads nothing more: Cursor does not report
+  usage to other programs. It makes a probe wait for the usage other clients report.
   Kiro is metadata-only in this release: --allow-metadata kiro reads the CLI version,
   whoami sign-in state and account model list.
   --executable-only-provider PROVIDER may repeat for known discovery providers; retains private executable candidates without publishing their profiles or routes.
-  Execution providers: codex, claude_code, gemini_cli, antigravity, grok, ollama, lmstudio, openai_api, anthropic_api, gemini_api, xai_api, compatible_api, opencode, muse.
+  Execution providers: codex, claude_code, gemini_cli, grok, ollama, lmstudio, openai_api, anthropic_api, gemini_api, xai_api, compatible_api, opencode, muse.
   --endpoints ABSOLUTE_JSON registers local or API endpoints without contacting them.
-  --native-profiles ABSOLUTE_JSON explicitly registers Gemini CLI, Antigravity ACP, or Grok native profiles; the file contains paths/labels, never tokens.
+  --native-profiles ABSOLUTE_JSON explicitly registers Gemini CLI or Grok native profiles; the file contains paths/labels, never tokens.
   --chatgpt-app-name NAME opts in a separate managed Codex profile and SIWC auth RPCs; grant --allow-metadata codex_managed to use them.
   --billing-declarations ABSOLUTE_JSON declares billing for discovered connections whose provider leaves it unknown; recorded as user-supplied evidence, never verification.
   originlm image --definition
@@ -161,8 +163,13 @@ async fn warm_metadata(
 }
 
 async fn execute(args: Args) -> Result<()> {
-    if let Action::Install(provider) = &args.action {
-        return install_provider(provider, args.home.as_deref()).await;
+    if let Action::Install(provider) | Action::Auth(provider) = &args.action
+        && provider == "antigravity"
+    {
+        return Err(DomainError::new(
+            ErrorCode::CapabilityUnsupported,
+            originlm_adapters::native_clients::launch::ANTIGRAVITY_NOT_YET,
+        ));
     }
     if let Action::Auth(provider) = &args.action {
         return auth_provider(provider, args.home.as_deref()).await;
@@ -221,7 +228,8 @@ async fn execute(args: Args) -> Result<()> {
         declarations,
         state_dir,
         chatgpt,
-        args.usage_providers.contains("cursor"),
+        // Whoever asked for usage waits for it; a model list does not.
+        matches!(args.action, Action::Mcp | Action::Usage) || !args.usage_providers.is_empty(),
     );
     if let Some(home) = args.home.clone().or_else(|| {
         originlm_discovery::ScanEnvironment::from_process()
@@ -526,55 +534,6 @@ async fn execute(args: Args) -> Result<()> {
         _ => Ok(()),
     }
 }
-async fn install_provider(provider: &str, home: Option<&Path>) -> Result<()> {
-    if provider != "antigravity" {
-        return Err(DomainError::new(
-            ErrorCode::InvalidRequest,
-            "Only the Antigravity ACP server has a managed installer",
-        ));
-    }
-    let base = home
-        .map(|home| home.join(".gemini/antigravity-acp"))
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
-                .map(|home| home.join(".gemini/antigravity-acp"))
-        })
-        .ok_or_else(|| {
-            DomainError::new(
-                ErrorCode::LocalAccessDenied,
-                "Home directory is unavailable",
-            )
-        })?;
-    let platform = match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    let release =
-        originlm_adapters::native_clients::antigravity_install::release_for(platform, arch)
-            .ok_or_else(|| {
-                DomainError::new(
-                    ErrorCode::CapabilityUnsupported,
-                    "Antigravity is unavailable for this platform",
-                )
-            })?;
-    let path =
-        originlm_adapters::native_clients::antigravity_install::install(&base, release).await?;
-    println!(
-        "Antigravity ACP server {} installed at {}",
-        release.version,
-        path.display()
-    );
-    Ok(())
-}
-
 fn home_directory(home: Option<&Path>) -> Result<PathBuf> {
     home.map(Path::to_path_buf)
         .or_else(|| {
@@ -613,19 +572,6 @@ fn gemini_executable(home: &Path) -> Option<PathBuf> {
 async fn auth_provider(provider: &str, home: Option<&Path>) -> Result<()> {
     let home = home_directory(home)?;
     let (native, executable, profile_home) = match provider {
-        "antigravity" => {
-            let profile_home = home.join(".gemini/antigravity-acp");
-            let executable = profile_home.join(if cfg!(windows) {
-                "agy_acp_server.exe"
-            } else {
-                "agy_acp_server.par"
-            });
-            (
-                originlm_adapters::native_clients::config::NativeProvider::Antigravity,
-                executable,
-                profile_home,
-            )
-        }
         "gemini_cli" => {
             let executable = gemini_executable(&home).ok_or_else(|| {
                 DomainError::new(ErrorCode::RuntimeMissing, "Gemini CLI is not installed")
@@ -646,7 +592,7 @@ async fn auth_provider(provider: &str, home: Option<&Path>) -> Result<()> {
     if !executable.is_file() {
         return Err(DomainError::new(
             ErrorCode::RuntimeMissing,
-            "The provider runtime is not installed; run `originlm install antigravity` first",
+            "The provider runtime is not installed",
         ));
     }
     let scratch = tempfile::Builder::new()

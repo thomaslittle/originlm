@@ -1,21 +1,52 @@
 # Changelog
 
+## Unreleased
+
+- **Security, behavior change:** fix(codex): in a read-only session, with or without an app's own tools, any thread item that is not known to be plain text ends the turn with `INTEGRATION_RESTRICTED`, and the error names its kind. Items were refused by a list of known tools, so `subAgentActivity`, `imageView`, `sleep` and any kind that a later Codex adds were ignored and the turn went on.
+
+## 0.1.0-alpha.32
+
+- **Behavior change:** feat(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is no longer refused. It runs on an `opencode serve` of its own, which no other session can use and which ends with the session and with the helper; nothing is added to the person's OpenCode service. The person's own tool servers are not started there unless `native_policy` was granted, and OpenCode's session and automation tools are forbidden there. After 5 minutes without a message that server stops, and the next message starts it again with the same conversation (not with `native_policy`). The chat uses the person's OpenCode sign-in and is in their OpenCode list as "<server names>: OriginLM chat" until it is closed. If the helper crashes or ends first, the next session with an app's tools removes it: only a chat whose id OriginLM wrote down itself, that no other helper uses, and that nobody else went on with.
+- fix(opencode): when an OpenCode 2 server stops in the middle of an answer, the turn ends with `PROVIDER_UNAVAILABLE` ("OpenCode stopped before the answer was complete") instead of `PROTOCOL_INCOMPATIBLE`.
+- fix(opencode): an account scope whose `config_home` is the general configuration folder (`~/.config`) gets the person's `opencode/opencode.json` in it. Their providers and models were missing, and nothing said why (#130).
+- Antigravity still waits: OriginLM reads no Antigravity sign-in and starts neither `agy` nor its ACP server, as in alpha.31.
+- Releases are checked on Windows and Linux. macOS is not tested; build from source there.
+
+## 0.1.0-alpha.31
+
+### Security
+
+In the versions named, a tool could run, or be reached, without the app or the person having allowed it, or OriginLM read more than it should. Update to 0.1.0-alpha.31.
+
+- **Saved logins of other programs are no longer read.** Up to alpha.30 OriginLM read the saved logins of Claude Code, Gemini CLI, GitHub Copilot, Cursor, Pi and Antigravity to show plan usage. It no longer does, so some usage numbers are gone: Claude Code's comes from Claude Code itself (given 45 seconds where usage was asked for), and Gemini CLI, GitHub Copilot, Cursor and Pi rows say that they do not report usage to other programs.
+- **OpenCode 2 refuses an app's own tools** (`hostMcpServers`, `CAPABILITY_UNSUPPORTED`) until it can keep them to one chat. In alpha.26 to alpha.30 they were added to the person's running OpenCode service, so other sessions in the same folder could see and use them. If an older version added tools, restart the OpenCode background service to remove them.
+- **OpenCode refuses `permissionMode: "workspace_write"`** until it can be limited to the folder. In alpha.26 to alpha.30 it allowed every OpenCode tool, shell and web included. `native_policy`, with its own grant, still allows everything.
+- **OpenCode refuses per-tool review** (`reviewRequests`) until it can ask the app. In alpha.26 to alpha.30 it was ignored, and with `native_policy` tools ran without asking.
+- **OpenCode 2 text sessions forbid every tool first.** In alpha.26 to alpha.30 tools were forbidden one by one by name, so tools that newer OpenCode versions added were offered to the model and could run.
+- **Codex with `native_policy` and `reviewRequests` asks the app.** In every version up to alpha.30 commands ran and files were changed without asking. Codex's offer to remember a command is never accepted.
+- **Claude Code with `native_policy` and `reviewRequests` asks the app.** In every version up to alpha.30, if the person's own Claude settings bypassed permissions, Claude Code never asked. Such a session now runs in Claude Code's default mode; the person's own allow rules still apply.
+- **Dependencies with security notices are updated** in what ships: rustls-webpki 0.103.16 and webpki-roots 1.0.10 (certificates of a distrusted authority were accepted), serde_json 1.0.157 and url 2.5.9 (crashes on crafted input). Withdrawn versions of serde and pin-project-lite are replaced. `chrono` is still used and is reported as unmaintained.
+
+No client asks before what it regards as only reading.
+
+### Antigravity
+
+- **Antigravity waits for the next version.** OriginLM reads no Antigravity sign-in and starts neither `agy` nor the Antigravity ACP server: `agy` 1.5+ uses one Google sign-in for the whole machine unless told otherwise.
+
+### Other changes
+
+- fix(runtime): a turn ended with `TIMEOUT` 10 minutes after it began, even while the provider was still reporting. The limit is now on silence: a turn ends when its provider has sent nothing for it for 10 minutes, and goes on as long as it reports, a tool's progress included. A server's own heartbeat does not count. A streamed HTTP answer no longer has a 10-minute limit on its whole length either.
+- fix(cli): `originlm serve --stdio` could end itself in the middle of a turn on Windows (exit code 2, `Timeout`). Each read of a pipe that waits holds one blocking thread there, and the helper had four: two native clients that were silent, such as the turn's own and one that reads the plan usage, held them all, and the next answer could not be written within 5 seconds. The helper now uses Tokio's default limit, as `originlm-native-host` does.
+- fix(opencode): an OpenCode 2 sign-in made only with an OpenCode Go key was reported as needing sign-in (`OPENCODE_NO_CONNECTION`), because only the Console integration (`/api/integration/opencode`) was checked. The OpenCode Go integration (`/api/integration/opencode-go`) is now checked too; a saved connection in either reports the connection as authenticated, still as OpenCode-reported evidence.
+- fix(claude): a turn ended with `PROTOCOL_INCOMPATIBLE` ("Claude metadata is unavailable") when a tool ran longer than 30 seconds. Claude Code then sends a `tool_progress` message, which the adapter did not know. It now ignores that and `tool_use_summary`; other unknown messages still end the turn.
+- fix(claude): a model list no longer waits for the plan usage. `connections.probe` answers once Claude Code has reported its models and has given usage 2 seconds; `olm usage`, the MCP server and hosts that asked for usage still wait for it.
+- fix(opencode): several copies of the program (npm, the desktop app) are one entry, the one the shell would start, instead of up to three of which some failed. A just-started OpenCode service that lists no models yet is asked again; if a signed-in service still lists none, the probe fails and says so.
+
 ## 0.1.0-alpha.30
 
 - Keep both local npm command shims under the SDK package and verify both start the packaged helper.
 - Show Antigravity IDE and agy CLI quota as distinct profiles, and show progress while the CLI checks provider usage.
 - Align the install and usage guides with the alpha release and current provider behavior.
-
-## Unreleased
-
-- **Security, behavior change:** fix(codex): in a read-only session, with or without an app's own tools, any thread item that is not known to be plain text ends the turn with `INTEGRATION_RESTRICTED`, and the error names its kind. Items were refused by a list of known tools, so `subAgentActivity`, `imageView`, `sleep` and any kind that a later Codex adds were ignored and the turn went on.
-- fix(cli): `originlm serve --stdio` could end itself in the middle of a turn on Windows (exit code 2, `Timeout`). Each read of a pipe that waits holds one blocking thread there, and the helper had four: two native clients that were silent, such as the turn's own and one that reads the plan usage, held them all, and the next answer could not be written within 5 seconds. The helper now uses Tokio's default limit, as `originlm-native-host` does.
-- fix(opencode): an OpenCode 2 sign-in made only with an OpenCode Go key was reported as needing sign-in (`OPENCODE_NO_CONNECTION`), because only the Console integration (`/api/integration/opencode`) was checked. The OpenCode Go integration (`/api/integration/opencode-go`) is now checked too; a saved connection in either reports the connection as authenticated, still as OpenCode-reported evidence.
-- fix(claude): `olm usage` returned no Claude Code reading on a machine where the client starts slowly. The probe asked the client for `get_usage` with a 10 second budget, but a cold client takes 5 to 20 seconds to start and then about as long to answer, so the read ended as `USAGE_READ_FAILED_Timeout` and only a 3-day-old cached reading remained. The probe now reads the plan usage from the profile's own saved Claude login (`.credentials.json`, in memory for one request, never refreshed or written back; the endpoint answers only a `claude-code/…` User-Agent, with OriginLM named after it). That read takes under a second, reports the model-scoped weekly window (for example "Weekly · Fable") that the client's own answer lacks, and is marked `CLAUDE_USAGE_FROM_OAUTH_ENDPOINT`. An expired or missing login falls back to the client's `get_usage` with a 45 second budget inside a 75 second probe.
-- fix(claude): a turn ended with `PROTOCOL_INCOMPATIBLE` ("Claude metadata is unavailable") when a tool ran longer than 30 seconds. Claude Code then sends a `tool_progress` message, which the adapter did not know. It now ignores that and `tool_use_summary`; other unknown messages still end the turn.
-- fix(antigravity): `olm usage` reported 0% used for every model. It asked Code Assist `fetchAvailableModels` on the production host, which answers for a login whose consumption is tracked on the daily host with a freshly reset view. It now reads `retrieveUserQuotaSummary` from the daily host first, then production, and keeps the first reading for each bucket: Gemini 5-hour, Gemini weekly, Gemini 4 Argon weekly, and Claude and GPT (shared) 5-hour and weekly. The request names the Antigravity hub in its User-Agent, with OriginLM after it, because any other agent receives only the Claude and GPT buckets. A window that has never been drawn on states no reset time. Accounts without a quota summary still use `fetchAvailableModels`. The login comes from the `agy` CLI's own saved sign-in (Windows Credential Manager entry `gemini:antigravity`, read in memory and never refreshed or written back), so the account the CLI is signed in to is the one reported. OriginLM no longer scans T3 Code's managed profile directories for a login; an expired CLI login is reported as `ANTIGRAVITY_LOGIN_EXPIRED`.
-- fix(antigravity): `olm usage` now reads the desktop IDE's Default profile (`~/.gemini/antigravity`) from the IDE's own login in its state database (`Antigravity/User/globalStorage/state.vscdb`, read-only), and reads Antigravity on macOS and Linux: the CLI's login comes from its file store (`antigravity-oauth-token`) and then the Windows Credential Manager or macOS Keychain; the IDE database is found under `%APPDATA%`, `~/Library/Application Support` or `$XDG_CONFIG_HOME`. An expired IDE login is reported as `ANTIGRAVITY_IDE_LOGIN_EXPIRED`. The CLI and IDE profiles are usage-only (`ANTIGRAVITY_PROFILE_USAGE_ONLY`) instead of failing metadata with `RUNTIME_MISSING`.
-- fix(antigravity): the Antigravity CLI (`agy` 1.5.0+, which serves ACP itself) is accepted as the ACP runtime, launched as `agy acp --gemini-dir <gemini home> --app-data-dir antigravity-acp` with no harness, and only in the private `antigravity-acp` profile. Discovery also looks in the CLI's Windows installer directory `%LOCALAPPDATA%\agy\bin`, so T3 Code's managed `agy.exe` and the CLI's own install no longer end in `RUNTIME_MISSING`.
 
 ## 0.1.0-alpha.29 - 2026-11-22
 

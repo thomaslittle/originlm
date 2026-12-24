@@ -84,7 +84,7 @@ Skill-reminder children (`reminderChild`), the echoed prompt and hook rows are n
 
 ### Background work
 
-Workflows and subagents may outlive the Muse turn that launched them, and Muse starts a turn of its own to report a finished workflow. When work launched by the kit turn is still running as its Muse turn completes, the kit turn stays open: workflow and subagent progress keep arriving, the report turn Muse starts is joined (its text, tools and approvals belong to the kit turn), and the kit turn ends when nothing it owns is running, after a 1.5-second wait for a report turn. The runtime's 10-minute turn bound still applies. Turns Muse starts that the kit turn does not own are ignored, including one it is still running when a new kit turn is queued behind it.
+Workflows and subagents may outlive the Muse turn that launched them, and Muse starts a turn of its own to report a finished workflow. When work launched by the kit turn is still running as its Muse turn completes, the kit turn stays open: workflow and subagent progress keep arriving, the report turn Muse starts is joined (its text, tools and approvals belong to the kit turn), and the kit turn ends when nothing it owns is running, after a 1.5-second wait for a report turn. The runtime ends the turn when Muse sends nothing for this session for 10 minutes; a turn that keeps reporting has no time limit. Turns Muse starts that the kit turn does not own are ignored, including one it is still running when a new kit turn is queued behind it.
 
 ### Cancellation, failure and close
 

@@ -243,6 +243,19 @@ impl CodexAgent {
     fn text_only(&self) -> bool {
         !self.config.writable && !self.config.review_requests && !self.config.native_policy
     }
+    /// When Codex asks. With `on-request` it asks only for what its sandbox
+    /// would stop, so without a sandbox (`native_policy`) it never asks. An app
+    /// that reviews requests gets `untrusted`: Codex asks before every command
+    /// that it does not know to be only reading. Seen on Codex 0.179.0.
+    fn approval_policy(&self) -> &'static str {
+        if self.config.review_requests {
+            "untrusted"
+        } else if self.config.native_policy {
+            "on-request"
+        } else {
+            "never"
+        }
+    }
     /// Names of MCP servers configured for this Codex home (none started).
     /// Only read for host-MCP sessions; a configured server with a host
     /// server's name is refused rather than merged with the host's settings.
@@ -302,11 +315,7 @@ impl CodexAgent {
         } else {
             ("read-only", "readOnly")
         };
-        let approval = if self.config.review_requests || self.config.native_policy {
-            "on-request"
-        } else {
-            "never"
-        };
+        let approval = self.approval_policy();
         let config = thread_config(
             self.config.writable || self.config.native_policy,
             self.config.native_policy,
@@ -388,7 +397,7 @@ impl CodexAgent {
         } else {
             json!({"type":"readOnly"})
         };
-        let params = json!({"threadId":thread,"model":self.config.model.native_id,"input":turn_input(&prompt, cx.images()),"effort":options.get("reasoningEffort"),"serviceTier":options.get("serviceTier").cloned().unwrap_or(json!("default")),"sandboxPolicy":sandbox,"approvalPolicy":if self.config.review_requests || self.config.native_policy {"on-request"}else{"never"}});
+        let params = json!({"threadId":thread,"model":self.config.model.native_id,"input":turn_input(&prompt, cx.images()),"effort":options.get("reasoningEffort"),"serviceTier":options.get("serviceTier").cloned().unwrap_or(json!("default")),"sandboxPolicy":sandbox,"approvalPolicy":self.approval_policy()});
         self.peer.sequence += 1;
         let request = self.peer.sequence;
         self.peer
@@ -456,6 +465,9 @@ impl CodexAgent {
             {
                 return Err(failure(ErrorCode::SessionRouteMismatch));
             }
+            if p["threadId"] == thread {
+                cx.alive();
+            }
             if message.get("id").is_some() {
                 if ![
                     "item/commandExecution/requestApproval",
@@ -474,10 +486,12 @@ impl CodexAgent {
                 } else {
                     "Native file change request"
                 };
+                // Wider permissions are never given. `proposedExecpolicyAmendment`
+                // is not one: Codex offers it with ordinary commands, and it
+                // takes effect only with a decision that is never sent here.
                 let escalation = [
                     "additionalPermissions",
                     "networkApprovalContext",
-                    "proposedExecpolicyAmendment",
                     "grantRoot",
                 ]
                 .iter()
