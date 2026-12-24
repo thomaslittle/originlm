@@ -34,6 +34,7 @@ async fn wrapper_is_resolved_before_the_version_probe() {
         None,
         &[],
         opencode::OwnTools::Forbidden,
+        None,
     )
     .await
     .expect("open session");
