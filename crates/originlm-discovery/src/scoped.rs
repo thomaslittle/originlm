@@ -78,8 +78,11 @@ impl AccountScope {
         }
     }
 
-    /// Exact OpenCode scope. `config_home` maps to `OPENCODE_CONFIG_DIR`,
-    /// `data_home` to `XDG_DATA_HOME`, and `state_home` to `XDG_STATE_HOME`.
+    /// Exact OpenCode scope. `config_home` maps to `OPENCODE_CONFIG_DIR`: the
+    /// folder that holds `opencode.json` itself, such as `~/.config/opencode`.
+    /// If it holds no settings but its `opencode` folder does, that one is used.
+    /// `data_home` maps to `XDG_DATA_HOME` and `state_home` to `XDG_STATE_HOME`,
+    /// such as `~/.local/share`: OpenCode adds its own folder to those two.
     pub fn open_code(
         config_home: PathBuf,
         data_home: PathBuf,

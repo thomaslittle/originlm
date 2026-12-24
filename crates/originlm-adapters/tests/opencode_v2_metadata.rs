@@ -259,22 +259,17 @@ fn model() -> Model {
     }
 }
 
-/// The person's service with these tool servers in the folder; it keeps every
-/// request it receives.
-async fn service_with(names: &[&str]) -> (String, Arc<Mutex<Vec<String>>>) {
+/// The person's service; it keeps every request it receives.
+async fn service() -> (String, Arc<Mutex<Vec<String>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
-    let listed: Vec<Value> = names
-        .iter()
-        .map(|name| json!({"name":name,"status":{"status":"connected"}}))
-        .collect();
     let kept = requests.clone();
     let app = Router::new().fallback(move |request: axum::extract::Request| {
-        let (kept, listed) = (kept.clone(), listed.clone());
+        let kept = kept.clone();
         async move {
             kept.lock()
                 .unwrap()
                 .push(format!("{} {}", request.method(), request.uri().path()));
-            Json(json!({"data": listed}))
+            Json(json!({"data": []}))
         }
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -283,60 +278,35 @@ async fn service_with(names: &[&str]) -> (String, Arc<Mutex<Vec<String>>>) {
     (url, requests)
 }
 
-async fn refusal(root: &std::path::Path, native_tools: bool) -> originlm_contracts::DomainError {
-    v2_service::open_session(
-        &root.join("no-such-opencode"),
-        Some(&scope(root)),
-        model(),
-        "opencode".into(),
-        root.to_owned(),
-        &[app_tools()],
-        native_tools,
-    )
-    .await
-    .err()
-    .expect("a session with app tools must be refused")
-}
-
+/// When the server of its own cannot start, the session fails. It never goes
+/// to the person's service instead.
 #[tokio::test]
-async fn a_session_with_app_tools_is_refused_and_adds_nothing_to_the_persons_service() {
+async fn a_session_with_app_tools_never_falls_back_to_the_persons_service() {
     let dir = tempfile::tempdir().unwrap();
-    let (url, requests) = service_with(&["their_own", "originlm_fixture_two"]).await;
+    let (url, requests) = service().await;
     write_descriptor(dir.path(), &url);
     for native_tools in [false, true] {
-        let error = refusal(dir.path(), native_tools).await;
-        assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
-        assert_eq!(
-            error.message,
-            "OpenCode cannot keep this app's tools to this chat yet"
-        );
+        let error = v2_service::open_session(
+            &dir.path().join("no-such-opencode"),
+            Some(&scope(dir.path())),
+            model(),
+            "opencode".into(),
+            dir.path().to_owned(),
+            &[app_tools()],
+            native_tools,
+        )
+        .await
+        .err()
+        .expect("there is no OpenCode to start");
+        assert_eq!(error.code, ErrorCode::RuntimeMissing);
     }
-    // One read each: no tool server added or removed, no session opened.
-    assert_eq!(*requests.lock().unwrap(), ["GET /api/mcp", "GET /api/mcp"]);
-}
-
-#[tokio::test]
-async fn the_refusal_names_what_an_older_helper_left_and_leaves_it_there() {
-    let dir = tempfile::tempdir().unwrap();
-    let (url, requests) = service_with(&["their_own", "originlm_fixture", "originlm_other"]).await;
-    write_descriptor(dir.path(), &url);
-    let error = refusal(dir.path(), false).await;
-    assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
-    assert!(error.message.contains("added originlm_fixture to OpenCode"));
-    assert!(
-        error
-            .message
-            .contains("restart the OpenCode background service")
-    );
-    assert!(!error.message.contains("their_own"));
-    assert!(!error.message.contains("originlm_other"));
-    assert_eq!(*requests.lock().unwrap(), ["GET /api/mcp"]);
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn what_opencode_cannot_keep_to_is_refused_before_any_request() {
     let dir = tempfile::tempdir().unwrap();
-    let (url, requests) = service_with(&[]).await;
+    let (url, requests) = service().await;
     write_descriptor(dir.path(), &url);
     for (own_tools, message) in [
         (
@@ -360,6 +330,7 @@ async fn what_opencode_cannot_keep_to_is_refused_before_any_request() {
             None,
             &[],
             own_tools,
+            None,
         )
         .await
         .err()
@@ -368,14 +339,6 @@ async fn what_opencode_cannot_keep_to_is_refused_before_any_request() {
         assert_eq!(error.message, message);
     }
     assert!(requests.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_refusal_never_starts_the_persons_service() {
-    let dir = tempfile::tempdir().unwrap();
-    // No descriptor and no executable: a start would fail with another code.
-    let error = refusal(dir.path(), false).await;
-    assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
 }
 
 async fn probe_cold(cold_reads: usize) -> originlm_contracts::Result<ConnectionMetadata> {

@@ -1,17 +1,37 @@
 # Official package release ledger
 
-Updated 2026-10-30. This ledger records what is actually built, verified and
+Updated 2026-12-23. This ledger records what is actually built, verified and
 published; it does not claim consumer migration before that happens.
 
 ## Registry status
 
 | Registry | Published state | Notes |
 | --- | --- | --- |
-| npm | `originlm@0.1.0-alpha.25` and the five `originlm-cli-*` helpers live under the `alpha` dist-tag | `latest` still points at `0.1.0-alpha.20`; moving it is a maintainer decision. The Windows package is `originlm-cli-windows-x64` |
-| crates.io | **14 of 14 live at `0.1.0-alpha.25`** | The `originlm` facade and the `originlm-cli` helper crate are published; `originlm-update` is not published |
-| PyPI | `originlm==0.1.0a25` live | manylinux 2.28 x86_64/aarch64, macOS Intel/ARM64, Windows x64 |
+| npm | `originlm@0.1.0-alpha.31` and the Windows x64, Linux x64 and Linux arm64 `originlm-cli-*` helpers | `latest` is `0.1.0-alpha.31` for all four, and `alpha` for `originlm`. The three helpers' `alpha` tag still names `0.1.0-alpha.30`; `originlm` pins exact helper versions, so installs are not affected. The two macOS helpers were not published (`latest` `0.1.0-alpha.20`, `alpha` `0.1.0-alpha.27`); build from source there |
+| crates.io | **15 of 15 live at `0.1.0-alpha.31`** | Includes the `originlm` facade and `originlm-cli`; `originlm-update` is not published |
+| PyPI | `originlm==0.1.0a31` live | manylinux 2.28 x86_64 and aarch64, Windows x64 |
+| GitHub | [`v0.1.0-alpha.31`](https://github.com/thomaslittle/originlm/releases/tag/v0.1.0-alpha.31), prerelease | 7 files with `SHA256SUMS` |
 
-Registry status re-checked 2026-11-04 against the public npm, crates.io and PyPI APIs.
+Registry status checked 2026-12-23 against the public npm, crates.io and PyPI APIs.
+
+## 0.1.0-alpha.31
+
+Tag `v0.1.0-alpha.31` is at commit `82286ddb`. Published 2026-12-23 by the gated
+workflows, after dry runs on the same commit.
+
+| What | Workflow run |
+| --- | --- |
+| crates.io closure | 51441569620 |
+| Python wheels | 51442467937 |
+| npm packages (`latest`) | 51442998246 |
+| npm `alpha` tag of `originlm` | 51444916215 |
+
+Clean installs on Windows x64, each in an empty folder with its own cache, all
+printed `0.1.0-alpha.31`: npm, the pip wheel, `cargo install originlm-cli --locked`
+(Rust 1.98.1), and the release zip after its checksum matched. `LAI_HELPER_PATH`
+was cleared for the npm check; when it names an older helper, that one runs
+instead ([#133](https://github.com/thomaslittle/originlm/issues/133)). The other
+platforms were not installed by hand.
 
 Publication uses the protected `release-npm`, `release-crates` and `release-pypi`
 environments. The preparation workflows remain read-only and secret-free.

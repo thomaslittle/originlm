@@ -67,8 +67,8 @@ written.
 
 ## CI shape
 
-- `ci.yml` → `verify` runs the full deterministic matrix on Linux, Windows and
-  macOS.
+- `ci.yml` → `verify` runs the full deterministic matrix on Linux and Windows.
+  There are no macOS checks.
 - `ci.yml` → `desktop` runs desktop logic and the in-process view tests on
   Linux and Windows.
 - `detection-real-install.yml` is a real-install soak. It runs nightly, on

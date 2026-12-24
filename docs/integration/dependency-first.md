@@ -158,7 +158,10 @@ let mut ai = LocalAi::start_with(StartOptions {
 used to impersonate Codex/Claude/OpenCode discovery or metadata adapters. An
 OpenCode scope requires all three roots: `config_home` maps to
 `OPENCODE_CONFIG_DIR`, `data_home` to `XDG_DATA_HOME`, and `state_home` to
-`XDG_STATE_HOME`. Its `connections.probe` reads or starts only that account's
+`XDG_STATE_HOME`. `config_home` is the folder that holds `opencode.json`
+itself, such as `~/.config/opencode`; the other two are the folders above
+OpenCode's own, such as `~/.local/share`. If `config_home` holds no settings but
+its `opencode` folder does, OpenCode gets that one. Its `connections.probe` reads or starts only that account's
 service descriptor; it never falls back to the process-global OpenCode service.
 
 Tauri and GPUI use this crate. `LocalAi` also exposes `call`, `scan` and
