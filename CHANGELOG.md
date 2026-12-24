@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.32
+
 - **Behavior change:** feat(opencode): a session with an app's own tools (`hostMcpServers`) on OpenCode 2 is no longer refused. It runs on an `opencode serve` of its own, which no other session can use and which ends with the session and with the helper; nothing is added to the person's OpenCode service. The person's own tool servers are not started there unless `native_policy` was granted, and OpenCode's session and automation tools are forbidden there. After 5 minutes without a message that server stops, and the next message starts it again with the same conversation (not with `native_policy`). The chat uses the person's OpenCode sign-in and is in their OpenCode list as "<server names>: OriginLM chat" until it is closed. If the helper crashes or ends first, the next session with an app's tools removes it: only a chat whose id OriginLM wrote down itself, that no other helper uses, and that nobody else went on with.
 - fix(opencode): when an OpenCode 2 server stops in the middle of an answer, the turn ends with `PROVIDER_UNAVAILABLE` ("OpenCode stopped before the answer was complete") instead of `PROTOCOL_INCOMPATIBLE`.
 - fix(opencode): an account scope whose `config_home` is the general configuration folder (`~/.config`) gets the person's `opencode/opencode.json` in it. Their providers and models were missing, and nothing said why (#130).
+- Antigravity still waits: OriginLM reads no Antigravity sign-in and starts neither `agy` nor its ACP server, as in alpha.31.
+- Releases are checked on Windows and Linux. macOS is not tested; build from source there.
 
 ## 0.1.0-alpha.31
 
