@@ -4,6 +4,7 @@ pub mod client;
 pub mod client_v2;
 mod region;
 pub mod server;
+mod tool_chat;
 pub mod v2_service;
 mod version;
 use crate::process::{LaunchSpec, capture};
